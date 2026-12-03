@@ -1,0 +1,49 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Secrets and credentials
+.env
+.env.*
+client_secret.json
+client_secret*.json
+oauth_token.json
+oauth*.json
+token.json
+credentials.json
+
+# Databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.bak
+
+# Logs
+logs/
+*.log
+
+# Temporary and generated files
+temporary/
+temp/
+tmp/
+uploads/
+packaging_test/
+build/
+dist/
+*.spec
+
+# FFmpeg binaries
+ffmpeg/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

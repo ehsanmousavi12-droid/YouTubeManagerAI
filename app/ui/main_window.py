@@ -1,0 +1,945 @@
+
+import sys
+import os
+
+from PySide6.QtCore import Qt, QTimer, QThread, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStackedWidget,
+    QFrame,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
+    QFileDialog,
+    QLineEdit,
+    QTextEdit,
+    QComboBox,
+    QProgressBar,
+    QMessageBox,
+)
+
+from app.database.database import Database
+from app.core.upload_history import UploadHistory
+from app.core.youtube_uploader import YouTubeUploader
+from app.core.upload_service import UploadService
+
+
+class UploadWorker(QThread):
+    progress_changed = Signal(float)
+    upload_finished = Signal(object)
+    upload_failed = Signal(str)
+
+    def __init__(
+        self,
+        video_file,
+        title,
+        description,
+        category_id,
+        privacy,
+        tags,
+    ):
+        super().__init__()
+        self.video_file = video_file
+        self.title = title
+        self.description = description
+        self.category_id = category_id
+        self.privacy = privacy
+        self.tags = tags
+
+    def report_progress(self, progress):
+        self.progress_changed.emit(float(progress))
+
+    def run(self):
+        try:
+            service = UploadService()
+
+            result = service.upload(
+                video_file=self.video_file,
+                title=self.title,
+                description=self.description,
+                category_id=self.category_id,
+                privacy=self.privacy,
+                tags=self.tags,
+                progress_callback=self.report_progress,
+            )
+
+            self.upload_finished.emit(result)
+
+        except Exception as error:
+            self.upload_failed.emit(str(error))
+
+
+class YouTubeManagerWindow(QMainWindow):
+
+    def __init__(self):
+        super().__init__()
+
+        self.setWindowTitle("YouTube Manager AI")
+        self.resize(1250, 780)
+
+        self.database = Database()
+        self.upload_history = UploadHistory(self.database)
+        self.upload_worker = None
+        self.selected_video_file = ""
+
+        self.setStyleSheet("""
+            QMainWindow {
+                background-color: #121212;
+            }
+
+            QWidget {
+                color: #eeeeee;
+                font-family: Segoe UI;
+                font-size: 10pt;
+            }
+
+            QFrame#Sidebar {
+                background-color: #1b1b1b;
+                border-right: 1px solid #333333;
+            }
+
+            QLabel#AppTitle {
+                font-size: 18pt;
+                font-weight: bold;
+                color: #ffffff;
+                padding: 15px;
+            }
+
+            QPushButton {
+                background-color: #292929;
+                color: #eeeeee;
+                border: none;
+                padding: 12px;
+                text-align: left;
+                border-radius: 5px;
+            }
+
+            QPushButton:hover {
+                background-color: #383838;
+            }
+
+            QPushButton#NavButton {
+                padding: 14px;
+                font-size: 11pt;
+            }
+
+            QPushButton#ConnectButton {
+                background-color: #b3261e;
+                color: white;
+                padding: 13px;
+                font-weight: bold;
+            }
+
+            QPushButton#ConnectButton:hover {
+                background-color: #d33b32;
+            }
+
+            QPushButton#PrimaryButton {
+                background-color: #1769aa;
+                color: white;
+                font-weight: bold;
+                padding: 13px;
+            }
+
+            QPushButton#PrimaryButton:hover {
+                background-color: #2385cf;
+            }
+
+            QPushButton:disabled {
+                background-color: #444444;
+                color: #999999;
+            }
+
+            QLabel#PageTitle {
+                font-size: 22pt;
+                font-weight: bold;
+                color: #ffffff;
+            }
+
+            QFrame#StatCard {
+                background-color: #202020;
+                border: 1px solid #333333;
+                border-radius: 8px;
+            }
+
+            QLabel#StatNumber {
+                font-size: 25pt;
+                font-weight: bold;
+                color: #ffffff;
+            }
+
+            QLabel#StatLabel {
+                color: #aaaaaa;
+                font-size: 10pt;
+            }
+
+            QTableWidget {
+                background-color: #1d1d1d;
+                alternate-background-color: #252525;
+                gridline-color: #383838;
+                border: 1px solid #383838;
+                selection-background-color: #394b61;
+            }
+
+            QHeaderView::section {
+                background-color: #292929;
+                color: #ffffff;
+                padding: 8px;
+                border: none;
+                font-weight: bold;
+            }
+
+            QFrame#SettingsCard {
+                background-color: #202020;
+                border: 1px solid #383838;
+                border-radius: 8px;
+            }
+
+            QLabel#SettingValue {
+                color: #ffffff;
+                font-size: 12pt;
+            }
+
+            QLineEdit, QTextEdit, QComboBox {
+                background-color: #242424;
+                color: #ffffff;
+                border: 1px solid #444444;
+                border-radius: 5px;
+                padding: 9px;
+            }
+
+            QProgressBar {
+                background-color: #292929;
+                border: 1px solid #444444;
+                border-radius: 5px;
+                text-align: center;
+                padding: 2px;
+            }
+
+            QProgressBar::chunk {
+                background-color: #2385cf;
+                border-radius: 4px;
+            }
+        """)
+
+        self.setup_ui()
+        self.refresh_dashboard()
+        self.refresh_history()
+        self.refresh_token_status()
+
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self.refresh_dashboard)
+        self.refresh_timer.timeout.connect(self.refresh_history)
+        self.refresh_timer.start(5000)
+
+    def setup_ui(self):
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+
+        main_layout = QHBoxLayout(central_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(230)
+
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(12, 15, 12, 15)
+        sidebar_layout.setSpacing(10)
+
+        app_title = QLabel("YouTube Manager")
+        app_title.setObjectName("AppTitle")
+        sidebar_layout.addWidget(app_title)
+
+        self.dashboard_button = self.create_nav_button("Dashboard", 0)
+        self.upload_button = self.create_nav_button("Upload", 1)
+        self.queue_button = self.create_nav_button("Queue", 2)
+        self.history_button = self.create_nav_button("History", 3)
+        self.settings_button = self.create_nav_button("Settings", 4)
+
+        sidebar_layout.addWidget(self.dashboard_button)
+        sidebar_layout.addWidget(self.upload_button)
+        sidebar_layout.addWidget(self.queue_button)
+        sidebar_layout.addWidget(self.history_button)
+        sidebar_layout.addWidget(self.settings_button)
+        sidebar_layout.addStretch()
+
+        version_label = QLabel("Version 0.1")
+        version_label.setStyleSheet("color: #777777; padding: 10px;")
+        sidebar_layout.addWidget(version_label)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.create_dashboard_page())
+        self.pages.addWidget(self.create_upload_page())
+        self.pages.addWidget(self.create_placeholder_page("Queue"))
+        self.pages.addWidget(self.create_history_page())
+        self.pages.addWidget(self.create_settings_page())
+
+        main_layout.addWidget(sidebar)
+        main_layout.addWidget(self.pages)
+
+    def create_nav_button(self, text, page_index):
+        button = QPushButton(text)
+        button.setObjectName("NavButton")
+        button.clicked.connect(
+            lambda checked=False, index=page_index:
+            self.pages.setCurrentIndex(index)
+        )
+        return button
+
+    def create_dashboard_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(20)
+
+        title = QLabel("Dashboard")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+
+        subtitle = QLabel(
+            "Overview of your YouTube upload activity"
+        )
+        subtitle.setStyleSheet("color: #999999;")
+        layout.addWidget(subtitle)
+
+        stats_layout = QHBoxLayout()
+        stats_layout.setSpacing(15)
+
+        self.total_uploads_card, self.total_uploads_value = (
+            self.create_stat_card("Total Uploads")
+        )
+        self.completed_card, self.completed_value = (
+            self.create_stat_card("Completed")
+        )
+        self.queued_card, self.queued_value = (
+            self.create_stat_card("Queued Jobs")
+        )
+        self.failed_card, self.failed_value = (
+            self.create_stat_card("Failed")
+        )
+
+        stats_layout.addWidget(self.total_uploads_card)
+        stats_layout.addWidget(self.completed_card)
+        stats_layout.addWidget(self.queued_card)
+        stats_layout.addWidget(self.failed_card)
+
+        layout.addLayout(stats_layout)
+
+        database_title = QLabel("System Status")
+        database_title.setStyleSheet(
+            "font-size: 15pt; font-weight: bold; margin-top: 20px;"
+        )
+        layout.addWidget(database_title)
+
+        self.database_status = QLabel("Database: Checking...")
+        self.database_status.setStyleSheet(
+            "background-color: #202020; padding: 15px; "
+            "border-radius: 5px;"
+        )
+        layout.addWidget(self.database_status)
+        layout.addStretch()
+
+        return page
+
+    def create_stat_card(self, label_text):
+        card = QFrame()
+        card.setObjectName("StatCard")
+
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(18, 18, 18, 18)
+
+        number = QLabel("0")
+        number.setObjectName("StatNumber")
+
+        label = QLabel(label_text)
+        label.setObjectName("StatLabel")
+
+        layout.addWidget(number)
+        layout.addWidget(label)
+
+        return card, number
+
+    def create_upload_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(12)
+
+        title = QLabel("Upload Video")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+
+        subtitle = QLabel(
+            "Select a video and configure its YouTube upload settings."
+        )
+        subtitle.setStyleSheet("color: #999999;")
+        layout.addWidget(subtitle)
+
+        file_label = QLabel("Video File")
+        layout.addWidget(file_label)
+
+        file_layout = QHBoxLayout()
+
+        self.file_path_label = QLabel("No video selected")
+        self.file_path_label.setStyleSheet(
+            "background-color: #202020; padding: 10px; "
+            "border-radius: 5px; color: #aaaaaa;"
+        )
+        self.file_path_label.setWordWrap(True)
+
+        self.browse_button = QPushButton("Browse Video")
+        self.browse_button.clicked.connect(self.select_video_file)
+
+        file_layout.addWidget(self.file_path_label, 1)
+        file_layout.addWidget(self.browse_button)
+        layout.addLayout(file_layout)
+
+        layout.addWidget(QLabel("Video Title"))
+
+        self.title_input = QLineEdit()
+        self.title_input.setPlaceholderText("Enter video title")
+        layout.addWidget(self.title_input)
+
+        layout.addWidget(QLabel("Description"))
+
+        self.description_input = QTextEdit()
+        self.description_input.setPlaceholderText(
+            "Enter video description"
+        )
+        self.description_input.setMaximumHeight(90)
+        layout.addWidget(self.description_input)
+
+        layout.addWidget(QLabel("Tags (separate with commas)"))
+
+        self.tags_input = QLineEdit()
+        self.tags_input.setPlaceholderText(
+            "Example: tutorial, technology, review"
+        )
+        layout.addWidget(self.tags_input)
+
+        options_layout = QHBoxLayout()
+
+        category_layout = QVBoxLayout()
+        category_layout.addWidget(QLabel("Category"))
+
+        self.category_combo = QComboBox()
+        self.category_combo.addItem("People & Blogs", "22")
+        self.category_combo.addItem("Education", "27")
+        self.category_combo.addItem("Entertainment", "24")
+        self.category_combo.addItem("Gaming", "20")
+        self.category_combo.addItem("Howto & Style", "26")
+        self.category_combo.addItem("Science & Technology", "28")
+        self.category_combo.addItem("News & Politics", "25")
+        self.category_combo.addItem("Sports", "17")
+        category_layout.addWidget(self.category_combo)
+
+        privacy_layout = QVBoxLayout()
+        privacy_layout.addWidget(QLabel("Privacy"))
+
+        self.privacy_combo = QComboBox()
+        self.privacy_combo.addItem("Private", "private")
+        self.privacy_combo.addItem("Unlisted", "unlisted")
+        self.privacy_combo.addItem("Public", "public")
+        privacy_layout.addWidget(self.privacy_combo)
+
+        options_layout.addLayout(category_layout)
+        options_layout.addLayout(privacy_layout)
+        layout.addLayout(options_layout)
+
+        self.upload_progress = QProgressBar()
+        self.upload_progress.setRange(0, 100)
+        self.upload_progress.setValue(0)
+        layout.addWidget(self.upload_progress)
+
+        self.upload_status_label = QLabel("Ready")
+        self.upload_status_label.setStyleSheet("color: #aaaaaa;")
+        layout.addWidget(self.upload_status_label)
+
+        self.start_upload_button = QPushButton(
+            "Start YouTube Upload"
+        )
+        self.start_upload_button.setObjectName("PrimaryButton")
+        self.start_upload_button.clicked.connect(self.start_upload)
+        layout.addWidget(self.start_upload_button)
+
+        layout.addStretch()
+        return page
+
+    def select_video_file(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Video",
+            "",
+            (
+                "Video Files (*.mp4 *.mov *.avi *.mkv "
+                "*.wmv *.webm);;All Files (*)"
+            ),
+        )
+
+        if not file_path:
+            return
+
+        self.selected_video_file = file_path
+        self.file_path_label.setText(file_path)
+
+        if not self.title_input.text().strip():
+            filename = os.path.splitext(
+                os.path.basename(file_path)
+            )[0]
+            self.title_input.setText(filename)
+
+        self.upload_status_label.setText("Video selected. Ready.")
+
+    def start_upload(self):
+        if self.upload_worker is not None:
+            QMessageBox.warning(
+                self,
+                "Upload in Progress",
+                "An upload is already running.",
+            )
+            return
+
+        if not self.selected_video_file:
+            QMessageBox.warning(
+                self,
+                "No Video Selected",
+                "Please select a video file first.",
+            )
+            return
+
+        if not os.path.isfile(self.selected_video_file):
+            QMessageBox.warning(
+                self,
+                "File Not Found",
+                "The selected video file no longer exists.",
+            )
+            return
+
+        title = self.title_input.text().strip()
+
+        if not title:
+            QMessageBox.warning(
+                self,
+                "Missing Title",
+                "Please enter a video title.",
+            )
+            return
+
+        confirmation = QMessageBox.question(
+            self,
+            "Confirm Upload",
+            (
+                f"Upload this video to YouTube?\n\n"
+                f"Title: {title}\n"
+                f"Privacy: {self.privacy_combo.currentText()}"
+            ),
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+
+        tags = [
+            tag.strip()
+            for tag in self.tags_input.text().split(",")
+            if tag.strip()
+        ]
+
+        self.start_upload_button.setEnabled(False)
+        self.browse_button.setEnabled(False)
+        self.upload_progress.setValue(0)
+        self.upload_status_label.setText(
+            "Connecting to YouTube and starting upload..."
+        )
+
+        self.upload_worker = UploadWorker(
+            video_file=self.selected_video_file,
+            title=title,
+            description=self.description_input.toPlainText(),
+            category_id=self.category_combo.currentData(),
+            privacy=self.privacy_combo.currentData(),
+            tags=tags,
+        )
+
+        self.upload_worker.progress_changed.connect(
+            self.update_upload_progress
+        )
+        self.upload_worker.upload_finished.connect(
+            self.handle_upload_success
+        )
+        self.upload_worker.upload_failed.connect(
+            self.handle_upload_failure
+        )
+        self.upload_worker.finished.connect(
+            self.upload_worker_finished
+        )
+
+        self.upload_worker.start()
+
+    def update_upload_progress(self, progress):
+        value = max(0, min(100, int(progress)))
+        self.upload_progress.setValue(value)
+        self.upload_status_label.setText(
+            f"Uploading video: {value}%"
+        )
+
+    def handle_upload_success(self, result):
+        self.upload_progress.setValue(100)
+        self.upload_status_label.setText("Upload completed.")
+
+        self.refresh_history()
+        self.refresh_dashboard()
+
+        video_id = ""
+
+        if isinstance(result, dict):
+            video_id = (
+                result.get("video_id")
+                or result.get("id")
+                or result.get("videoId")
+                or ""
+            )
+        elif result is not None:
+            video_id = str(result)
+
+        message = "YouTube upload completed successfully."
+
+        if video_id:
+            message += (
+                f"\n\nVideo ID: {video_id}"
+                f"\nhttps://www.youtube.com/watch?v={video_id}"
+            )
+
+        QMessageBox.information(
+            self,
+            "Upload Completed",
+            message,
+        )
+
+    def handle_upload_failure(self, error):
+        self.upload_status_label.setText("Upload failed.")
+        self.refresh_history()
+        self.refresh_dashboard()
+
+        QMessageBox.critical(
+            self,
+            "Upload Failed",
+            error,
+        )
+
+    def upload_worker_finished(self):
+        self.start_upload_button.setEnabled(True)
+        self.browse_button.setEnabled(True)
+        self.upload_worker = None
+
+    def create_placeholder_page(self, page_name):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+
+        title = QLabel(page_name)
+        title.setObjectName("PageTitle")
+
+        message = QLabel(
+            f"The {page_name} page will be implemented in a later step."
+        )
+        message.setStyleSheet("color: #999999;")
+
+        layout.addWidget(title)
+        layout.addWidget(message)
+        layout.addStretch()
+
+        return page
+
+    def create_history_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(15)
+
+        header_layout = QHBoxLayout()
+
+        title = QLabel("Upload History")
+        title.setObjectName("PageTitle")
+
+        refresh_button = QPushButton("Refresh")
+        refresh_button.clicked.connect(self.refresh_history)
+
+        header_layout.addWidget(title)
+        header_layout.addStretch()
+        header_layout.addWidget(refresh_button)
+        layout.addLayout(header_layout)
+
+        description = QLabel(
+            "A record of videos submitted through YouTube Manager AI."
+        )
+        description.setStyleSheet("color: #999999;")
+        layout.addWidget(description)
+
+        self.history_table = QTableWidget()
+        self.history_table.setColumnCount(8)
+
+        self.history_table.setHorizontalHeaderLabels([
+            "ID",
+            "Video Title",
+            "Status",
+            "Progress",
+            "Privacy",
+            "Date",
+            "YouTube Video ID",
+            "YouTube Link",
+        ])
+
+        self.history_table.setAlternatingRowColors(True)
+        self.history_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.history_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.history_table.setWordWrap(False)
+
+        header = self.history_table.horizontalHeader()
+        header.setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+        header.setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+
+        layout.addWidget(self.history_table)
+        return page
+
+    def create_settings_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(18)
+
+        title = QLabel("Settings")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+
+        subtitle = QLabel("YouTube account configuration")
+        subtitle.setStyleSheet("color: #999999;")
+        layout.addWidget(subtitle)
+
+        account_card = QFrame()
+        account_card.setObjectName("SettingsCard")
+
+        card_layout = QVBoxLayout(account_card)
+        card_layout.setContentsMargins(22, 22, 22, 22)
+        card_layout.setSpacing(15)
+
+        account_title = QLabel("YouTube Account")
+        account_title.setStyleSheet(
+            "font-size: 16pt; font-weight: bold;"
+        )
+        card_layout.addWidget(account_title)
+
+        self.token_status_label = QLabel("OAuth token: Checking...")
+        self.token_status_label.setObjectName("SettingValue")
+        card_layout.addWidget(self.token_status_label)
+
+        self.connection_status_label = QLabel(
+            "Connection: Not tested"
+        )
+        self.connection_status_label.setObjectName("SettingValue")
+        card_layout.addWidget(self.connection_status_label)
+
+        self.channel_name_label = QLabel(
+            "Channel name: Not available"
+        )
+        self.channel_name_label.setObjectName("SettingValue")
+        card_layout.addWidget(self.channel_name_label)
+
+        self.channel_id_label = QLabel(
+            "Channel ID: Not available"
+        )
+        self.channel_id_label.setObjectName("SettingValue")
+        card_layout.addWidget(self.channel_id_label)
+
+        self.connect_button = QPushButton(
+            "Test YouTube Connection"
+        )
+        self.connect_button.setObjectName("ConnectButton")
+        self.connect_button.clicked.connect(
+            self.connect_youtube_account
+        )
+        card_layout.addWidget(self.connect_button)
+
+        layout.addWidget(account_card)
+        layout.addStretch()
+        return page
+
+    def refresh_token_status(self):
+        token_path = os.path.join(
+            r"G:\YouTubeManagerAI\development",
+            "oauth_token.json",
+        )
+
+        if os.path.exists(token_path):
+            self.token_status_label.setText("OAuth token: Found")
+        else:
+            self.token_status_label.setText(
+                "OAuth token: Not found"
+            )
+
+    def connect_youtube_account(self):
+        self.connect_button.setEnabled(False)
+        self.connect_button.setText("Connecting...")
+
+        self.connection_status_label.setText(
+            "Connection: Testing..."
+        )
+
+        QApplication.processEvents()
+
+        try:
+            uploader = YouTubeUploader()
+            channel = uploader.get_channel()
+
+            self.connection_status_label.setText(
+                "Connection: Successfully connected"
+            )
+            self.channel_name_label.setText(
+                f"Channel name: {channel['name']}"
+            )
+            self.channel_id_label.setText(
+                f"Channel ID: {channel['id']}"
+            )
+
+        except Exception as error:
+            self.connection_status_label.setText(
+                f"Connection failed: {error}"
+            )
+            self.channel_name_label.setText(
+                "Channel name: Not available"
+            )
+            self.channel_id_label.setText(
+                "Channel ID: Not available"
+            )
+
+        finally:
+            self.connect_button.setEnabled(True)
+            self.connect_button.setText(
+                "Test YouTube Connection"
+            )
+
+    def refresh_dashboard(self):
+        try:
+            uploads = self.database.get_all_uploads(
+                limit=1000000
+            )
+            queue_jobs = self.database.get_all_queue_jobs(
+                limit=1000000
+            )
+
+            total_uploads = len(uploads)
+
+            completed = sum(
+                1 for upload in uploads
+                if upload["status"] == "completed"
+            )
+
+            failed = sum(
+                1 for upload in uploads
+                if upload["status"] == "failed"
+            )
+
+            queued = sum(
+                1 for job in queue_jobs
+                if job["status"] == "queued"
+            )
+
+            self.total_uploads_value.setText(str(total_uploads))
+            self.completed_value.setText(str(completed))
+            self.queued_value.setText(str(queued))
+            self.failed_value.setText(str(failed))
+
+            self.database_status.setText("Database: Connected")
+            self.database_status.setStyleSheet(
+                "background-color: #203b29; padding: 15px; "
+                "border-radius: 5px; color: #8ee6a5;"
+            )
+
+        except Exception as error:
+            self.database_status.setText(
+                f"Database: Error - {error}"
+            )
+            self.database_status.setStyleSheet(
+                "background-color: #4a2020; padding: 15px; "
+                "border-radius: 5px; color: #ffaaaa;"
+            )
+
+    def refresh_history(self):
+        try:
+            uploads = self.upload_history.list_uploads(
+                limit=1000
+            )
+
+            self.history_table.setRowCount(len(uploads))
+
+            for row_index, upload in enumerate(uploads):
+                video_id = upload["video_id"] or ""
+                title = upload["title"] or ""
+                status = upload["status"] or ""
+                progress = upload["progress"]
+                privacy = upload["privacy"] or ""
+                created_at = upload["created_at"] or ""
+
+                values = [
+                    str(upload["id"]),
+                    title,
+                    status,
+                    f"{progress}%",
+                    privacy,
+                    str(created_at),
+                    video_id,
+                    (
+                        f"https://www.youtube.com/watch?v={video_id}"
+                        if video_id else ""
+                    ),
+                ]
+
+                for column_index, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setFlags(
+                        item.flags()
+                        & ~Qt.ItemFlag.ItemIsEditable
+                    )
+
+                    self.history_table.setItem(
+                        row_index,
+                        column_index,
+                        item,
+                    )
+
+        except Exception as error:
+            print(
+                f"Could not refresh upload history: {error}"
+            )
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("YouTube Manager AI")
+
+    window = YouTubeManagerWindow()
+    window.show()
+
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
