@@ -214,6 +214,63 @@ class YouTubeManagerWindow(QMainWindow):
                 padding: 9px;
             }
 
+            QComboBox QAbstractItemView {
+                background-color: #242424;
+                color: #ffffff;
+                selection-background-color: #1769aa;
+                selection-color: #ffffff;
+                border: 1px solid #555555;
+                outline: 0;
+            }
+
+            QComboBox QAbstractItemView::item {
+                background-color: #242424;
+                color: #ffffff;
+                padding: 7px;
+                min-height: 22px;
+            }
+
+            QComboBox QAbstractItemView::item:hover {
+                background-color: #383838;
+                color: #ffffff;
+            }
+
+            QComboBox QAbstractItemView::item:selected {
+                background-color: #1769aa;
+                color: #ffffff;
+            }
+
+            QComboBox::drop-down {
+                background-color: #303030;
+                border-left: 1px solid #444444;
+                width: 28px;
+            }
+
+            QMessageBox {
+                background-color: #202020;
+                color: #ffffff;
+            }
+
+            QMessageBox QLabel {
+                background-color: transparent;
+                color: #ffffff;
+                min-width: 250px;
+            }
+
+            QMessageBox QPushButton {
+                background-color: #292929;
+                color: #ffffff;
+                border: 1px solid #555555;
+                padding: 8px 18px;
+                min-width: 70px;
+                border-radius: 5px;
+            }
+
+            QMessageBox QPushButton:hover {
+                background-color: #1769aa;
+                color: #ffffff;
+            }
+
             QProgressBar {
                 background-color: #292929;
                 border: 1px solid #444444;
