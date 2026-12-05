@@ -10,8 +10,10 @@ from googleapiclient.http import MediaFileUpload
 from googleapiclient.errors import HttpError
 
 
-BASE_DIR = r"G:\YouTubeManagerAI\development"
-TOKEN_FILE = os.path.join(BASE_DIR, "oauth_token.json")
+from app.core.paths import get_token_path
+
+
+TOKEN_FILE = get_token_path()
 
 logger = logging.getLogger(__name__)
 
