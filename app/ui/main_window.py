@@ -1,10 +1,12 @@
 
 import sys
 import os
+import threading
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QMainWindow,
     QWidget,
     QVBoxLayout,
@@ -85,6 +87,10 @@ class YouTubeConnectionWorker(QThread):
         super().__init__()
         self.client_secret_file = client_secret_file
         self.force_authorization = force_authorization
+        self.cancel_event = threading.Event()
+
+    def cancel(self):
+        self.cancel_event.set()
 
     def run(self):
         try:
@@ -97,14 +103,63 @@ class YouTubeConnectionWorker(QThread):
                         "Google OAuth desktop client JSON was not selected."
                     )
                 uploader.authorize_interactively(
-                    self.client_secret_file
+                    self.client_secret_file,
+                    cancel_event=self.cancel_event
                 )
+
+            if self.cancel_event.is_set():
+                raise RuntimeError("Google authorization was cancelled.")
 
             channel = uploader.get_channel()
             self.connected.emit(channel)
 
         except Exception as error:
             self.failed.emit(str(error))
+
+
+class GoogleAuthorizationDialog(QDialog):
+    def __init__(self, worker, parent=None):
+        super().__init__(parent)
+        self.worker = worker
+        self.completed = False
+
+        self.setWindowTitle("Google Authorization")
+        self.setMinimumWidth(430)
+        self.setModal(False)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(14)
+
+        title = QLabel("Connect your Google Account")
+        title.setStyleSheet("font-size: 15pt; font-weight: 600;")
+        layout.addWidget(title)
+
+        self.message_label = QLabel(
+            "Your browser should open shortly. Complete Google sign-in "
+            "and permission approval there. Keep this window open while "
+            "authorization is in progress."
+        )
+        self.message_label.setWordWrap(True)
+        self.message_label.setStyleSheet("color: #bbbbbb;")
+        layout.addWidget(self.message_label)
+
+        self.cancel_button = QPushButton("Cancel Authorization")
+        self.cancel_button.clicked.connect(self.close)
+        layout.addWidget(self.cancel_button)
+
+    def closeEvent(self, event):
+        if not self.completed:
+            self.message_label.setText(
+                "Cancelling authorization. Please wait..."
+            )
+            self.cancel_button.setEnabled(False)
+            self.worker.cancel()
+        event.accept()
+
+    def finish(self):
+        self.completed = True
+        self.close()
 
 
 class YouTubeManagerWindow(QMainWindow):
@@ -119,6 +174,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.upload_history = UploadHistory(self.database)
         self.upload_worker = None
         self.connection_worker = None
+        self.authorization_dialog = None
         self.selected_video_file = ""
 
         self.setStyleSheet("""
@@ -1075,6 +1131,11 @@ class YouTubeManagerWindow(QMainWindow):
                 "Connection: Testing saved credentials..."
             )
 
+        needs_authorization = (
+            force_authorization
+            or not os.path.isfile(get_token_path())
+        )
+
         self.connection_worker = YouTubeConnectionWorker(
             client_secret_file=client_secret_file,
             force_authorization=force_authorization
@@ -1088,6 +1149,16 @@ class YouTubeManagerWindow(QMainWindow):
         self.connection_worker.finished.connect(
             self.youtube_connection_worker_finished
         )
+
+        if needs_authorization:
+            self.authorization_dialog = GoogleAuthorizationDialog(
+                self.connection_worker,
+                self
+            )
+            self.authorization_dialog.show()
+            self.authorization_dialog.raise_()
+            self.authorization_dialog.activateWindow()
+
         self.connection_worker.start()
 
     def handle_youtube_connection_success(self, channel):
@@ -1103,9 +1174,15 @@ class YouTubeManagerWindow(QMainWindow):
         self.refresh_token_status()
 
     def handle_youtube_connection_failure(self, error):
-        self.connection_status_label.setText(
-            f"Connection failed: {error}"
-        )
+        if error == "Google authorization was cancelled.":
+            self.connection_status_label.setText(
+                "Connection: Authorization cancelled"
+            )
+        else:
+            self.connection_status_label.setText(
+                f"Connection failed: {error}"
+            )
+
         self.channel_name_label.setText(
             "Channel name: Not available"
         )
@@ -1115,6 +1192,11 @@ class YouTubeManagerWindow(QMainWindow):
 
     def youtube_connection_worker_finished(self):
         self.connection_worker = None
+
+        if self.authorization_dialog is not None:
+            self.authorization_dialog.finish()
+            self.authorization_dialog = None
+
         self.connect_button.setEnabled(True)
         self.reauthorize_button.setEnabled(True)
         self.connect_button.setText(
@@ -1296,13 +1378,27 @@ class YouTubeManagerWindow(QMainWindow):
                 active_workers.append(worker)
 
         if active_workers:
+            if (
+                self.connection_worker is not None
+                and self.connection_worker.isRunning()
+                and self.authorization_dialog is not None
+                and self.authorization_dialog.isVisible()
+            ):
+                message = (
+                    "Google authorization is still running. Close the "
+                    "Google Authorization window to cancel it, then close "
+                    "the application after cancellation finishes."
+                )
+            else:
+                message = (
+                    "A background task is still running. Wait for it to "
+                    "finish before closing the application."
+                )
+
             QMessageBox.warning(
                 self,
                 "Background Task Running",
-                (
-                    "An upload or Google authorization task is still running. "
-                    "Wait for it to finish before closing the application."
-                )
+                message
             )
             event.ignore()
             return
