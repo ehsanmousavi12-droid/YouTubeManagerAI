@@ -3,3 +3,4 @@ google-api-python-client>=2.150
 google-auth>=2.30
 google-auth-oauthlib>=1.2
 requests>=2.32
+PySide6>=6.8
