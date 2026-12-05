@@ -16,7 +16,7 @@ from app.core.instagram_downloader import InstagramDownloader
 
 class InstagramDownloadWorker(QThread):
     succeeded = Signal(object)
-    failed = Signal(str)
+    failed = Signal(int, str)
 
     def __init__(self, service, intake_id: int, url: str, output_dir: Path):
         super().__init__()
@@ -31,7 +31,15 @@ class InstagramDownloadWorker(QThread):
             item = self.service.mark_downloaded(self.intake_id, downloaded_path)
             self.succeeded.emit(item)
         except Exception as error:
-            self.failed.emit(str(error))
+            error_text = str(error)
+            try:
+                self.service.mark_download_failed(self.intake_id, error_text)
+            except Exception as persistence_error:
+                error_text += (
+                    " (The failure state could not be saved: "
+                    f"{persistence_error})"
+                )
+            self.failed.emit(self.intake_id, error_text)
 
 
 class MediaIntakePage(QWidget):
@@ -108,10 +116,10 @@ class MediaIntakePage(QWidget):
         layout.addWidget(self.status_label)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(7)
+        self.table.setColumnCount(8)
         self.table.setHorizontalHeaderLabels([
             "Intake ID", "Source", "Reference", "Channel Profile",
-            "Category", "Status", "Media File",
+            "Category", "Status", "Media File", "Last Error",
         ])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -236,7 +244,7 @@ class MediaIntakePage(QWidget):
     def start_download_item(self, item, url: str):
         if self.download_worker is not None:
             self.status_label.setText(
-                "Another Instagram download is active. The registered item remains pending."
+                "Another Instagram download is active. This item remains available for retry."
             )
             return
         channel = self.channels.get_channel(item.profile_id)
@@ -308,8 +316,11 @@ class MediaIntakePage(QWidget):
         )
         self.refresh_items()
 
-    def handle_download_failure(self, error):
-        self.status_label.setText(f"Instagram acquisition failed: {error}")
+    def handle_download_failure(self, intake_id, error):
+        self.status_label.setText(
+            f"Instagram acquisition failed for intake #{intake_id}: {error}"
+        )
+        self.refresh_items()
         QMessageBox.warning(self, "Instagram download failed", str(error))
 
     def download_worker_finished(self):
@@ -329,11 +340,12 @@ class MediaIntakePage(QWidget):
                 str(item.intake_id), item.source_kind, item.source_reference,
                 profiles.get(item.profile_id, f"Profile {item.profile_id}"),
                 item.category_key, item.status, item.media_path or "",
+                item.error_message or "",
             ]
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(str(value))
                 cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                if column in {2, 6}:
+                if column in {2, 6, 7}:
                     cell.setToolTip(str(value))
                 self.table.setItem(row, column, cell)
         self.table.resizeColumnsToContents()
