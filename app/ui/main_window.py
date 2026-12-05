@@ -963,12 +963,16 @@ class YouTubeManagerWindow(QMainWindow):
         )
 
     def handle_upload_failure(self, error):
-        cancelled = "cancelled by user" in error.lower()
-        self.upload_status_label.setText(
-            "Upload cancelled safely; resumable session preserved."
-            if cancelled
-            else "Upload failed."
-        )
+        error_text = str(error).lower()
+        cancelled = "cancelled by user" in error_text
+        review_blocked = "monetization review" in error_text
+        if cancelled:
+            status_message = "Upload cancelled safely; resumable session preserved."
+        elif review_blocked:
+            status_message = "Upload blocked; complete a fresh monetization review."
+        else:
+            status_message = "Upload failed."
+        self.upload_status_label.setText(status_message)
         self.refresh_queue()
         self.refresh_history()
         self.refresh_dashboard()
@@ -979,6 +983,12 @@ class YouTubeManagerWindow(QMainWindow):
                 "Upload cancelled",
                 "The upload was stopped safely. Its resumable session "
                 "has been preserved for recovery.",
+            )
+        elif review_blocked:
+            QMessageBox.warning(
+                self,
+                "Monetization review required",
+                error,
             )
         else:
             QMessageBox.critical(
