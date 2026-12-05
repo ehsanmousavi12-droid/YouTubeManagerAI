@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 class YouTubeUploader:
 
-    def __init__(self, token_file=TOKEN_FILE):
-        self.token_file = token_file
+    def __init__(self, token_file=None):
+        self.token_file = str(token_file or get_oauth_token_path())
         self.youtube = None
 
     def authenticate(self):
