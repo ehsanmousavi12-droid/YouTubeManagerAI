@@ -7,6 +7,7 @@ resumable upload URLs, worker leases, or arbitrary API response bodies.
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import re
 from typing import Any, Mapping, Sequence
@@ -33,7 +34,7 @@ class GitHubDataSyncClient:
         token: str,
         repository: str,
         *,
-        data_path: str = "app-data/main_data.json",
+        data_path: str = "app-data/main_data.json.gz",
         session=None,
         timeout_seconds: int = 30,
     ):
@@ -104,7 +105,8 @@ class GitHubDataSyncClient:
             raise GitHubSyncError("GitHub did not return a regular data file.")
         try:
             encoded = document["content"].replace("\n", "")
-            raw = base64.b64decode(encoded, validate=True)
+            compressed = base64.b64decode(encoded, validate=True)
+            raw = gzip.decompress(compressed)
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise GitHubSyncError("The GitHub data file is not valid UTF-8 JSON.") from error
@@ -117,7 +119,13 @@ class GitHubDataSyncClient:
         self.verify_private_repository()
         sanitized = validate_import_payload(dict(payload))
         serialized = export_to_json(sanitized)
-        encoded = base64.b64encode(serialized.encode("utf-8")).decode("ascii")
+        compressed = gzip.compress(serialized.encode("utf-8"), compresslevel=9, mtime=0)
+        encoded = base64.b64encode(compressed).decode("ascii")
+        if len(encoded) > 950_000:
+            raise GitHubSyncError(
+                "Compressed application data exceeds the GitHub Contents API size limit. "
+                "Use a dedicated private storage backend for larger histories."
+            )
 
         current = self._request("GET", self._contents_url())
         if current.status_code not in (200, 404):
