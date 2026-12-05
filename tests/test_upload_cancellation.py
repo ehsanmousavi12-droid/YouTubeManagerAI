@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from app.core.monetization_risk_checker import MonetizationRiskChecker
 from app.core.persistent_upload_queue import PersistentUploadQueue
 from app.core.upload_cancellation import check_upload_cancelled
 from app.core.upload_service import UploadService
@@ -22,12 +23,48 @@ class UploadCancellationTests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
+    def approve_low_risk_job(self, job_id):
+        inputs = {
+            "footage_source": "original",
+            "has_transformative_commentary": False,
+            "music_rights_confirmed": True,
+            "reused_content": False,
+            "synthetic_media_disclosure_needed": False,
+            "known_policy_sensitive_topic": False,
+        }
+        report = MonetizationRiskChecker().evaluate(
+            title="Cancellation test" if job_id else "",
+            description="",
+            **inputs,
+        )
+        report_data = {
+            "overall_level": report.overall_level.value,
+            "findings": [
+                {
+                    "key": item.key,
+                    "level": item.level.value,
+                    "message": item.message,
+                    "recommendation": item.recommendation,
+                }
+                for item in report.findings
+            ],
+            "disclaimer": report.disclaimer,
+        }
+        self.database.save_monetization_review(
+            job_id=job_id,
+            risk_level=report.overall_level.value,
+            report=report_data,
+            inputs=inputs,
+            review_status="cleared",
+        )
+
     def test_cancelled_upload_marks_queue_and_history_interrupted(self):
         created = self.database.create_queue_job_with_history(
             video_file=str(self.video),
             title="Cancellation test",
             channel_id="UC-test",
         )
+        self.approve_low_risk_job(created["job_id"])
         owner_id = "test-worker"
         self.assertTrue(
             self.database.claim_queue_job(
@@ -65,6 +102,7 @@ class UploadCancellationTests(unittest.TestCase):
             title="Resumable cancellation test",
             channel_id="UC-test",
         )
+        self.approve_low_risk_job(created["job_id"])
         cancel_event = threading.Event()
         session_uri = "https://uploads.example.test/resumable-session"
 
