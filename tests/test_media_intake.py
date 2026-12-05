@@ -35,6 +35,35 @@ class MediaIntakeTests(unittest.TestCase):
         self.assertEqual(first.status, "pending_download")
         self.assertEqual(first.category_key, "funny_animals")
 
+    def test_same_source_is_independently_routed_per_channel(self):
+        second_channel = self.channels.register_channel(
+            "Memes", "UC_memes", "tokens/memes.json",
+            category_key="memes", workspace_dir=self.root / "memes",
+        )
+        url_a = self.service.register_instagram_url(
+            "https://instagram.com/reel/SHARED123/",
+            profile_id=self.channel.profile.profile_id,
+        )
+        url_b = self.service.register_instagram_url(
+            "https://instagram.com/reel/SHARED123/",
+            profile_id=second_channel.profile.profile_id,
+        )
+        self.assertNotEqual(url_a.intake_id, url_b.intake_id)
+        self.assertEqual(url_a.profile_id, self.channel.profile.profile_id)
+        self.assertEqual(url_b.profile_id, second_channel.profile.profile_id)
+
+        source = self.root / "shared.mp4"
+        source.write_bytes(b"identical shared media")
+        local_a = self.service.intake_local_file(
+            source, profile_id=self.channel.profile.profile_id,
+        )
+        local_b = self.service.intake_local_file(
+            source, profile_id=second_channel.profile.profile_id,
+        )
+        self.assertNotEqual(local_a.intake_id, local_b.intake_id)
+        self.assertEqual(Path(local_a.media_path).parent.parent, self.root / "animals")
+        self.assertEqual(Path(local_b.media_path).parent.parent, self.root / "memes")
+
     def test_rejects_non_instagram_and_unrecognized_paths(self):
         with self.assertRaisesRegex(ValueError, "Only Instagram"):
             self.service.register_instagram_url(
