@@ -506,6 +506,10 @@ class Database:
             raise ValueError("Invalid monetization review status.")
         if not isinstance(report, dict) or not isinstance(inputs, dict):
             raise ValueError("Monetization report and inputs must be objects.")
+        if report.get("overall_level") != risk_level:
+            raise ValueError(
+                "Monetization report level does not match the saved risk level."
+            )
         if risk_level in {"high", "unknown"} and review_status == "cleared":
             raise ValueError(
                 "High and unknown monetization risk requires explicit approval."
