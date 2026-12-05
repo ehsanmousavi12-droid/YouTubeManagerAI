@@ -292,11 +292,13 @@ class YouTubeManagerWindow(QMainWindow):
         self.setup_ui()
         self.refresh_dashboard()
         self.refresh_history()
+        self.refresh_queue()
         self.refresh_token_status()
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self.refresh_dashboard)
         self.refresh_timer.timeout.connect(self.refresh_history)
+        self.refresh_timer.timeout.connect(self.refresh_queue)
         self.refresh_timer.start(5000)
 
     def setup_ui(self):
@@ -339,7 +341,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self.create_dashboard_page())
         self.pages.addWidget(self.create_upload_page())
-        self.pages.addWidget(self.create_placeholder_page("Queue"))
+        self.pages.addWidget(self.create_queue_page())
         self.pages.addWidget(self.create_history_page())
         self.pages.addWidget(self.create_settings_page())
 
@@ -721,6 +723,72 @@ class YouTubeManagerWindow(QMainWindow):
         layout.addStretch()
 
         return page
+
+    def create_queue_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(15)
+
+        header_layout = QHBoxLayout()
+        title = QLabel("Upload Queue")
+        title.setObjectName("PageTitle")
+        refresh_button = QPushButton("Refresh")
+        refresh_button.clicked.connect(self.refresh_queue)
+        header_layout.addWidget(title)
+        header_layout.addStretch()
+        header_layout.addWidget(refresh_button)
+        layout.addLayout(header_layout)
+
+        description = QLabel(
+            "Persistent upload jobs, including queued, active, completed, "
+            "failed, and interrupted work."
+        )
+        description.setStyleSheet("color: #999999;")
+        layout.addWidget(description)
+
+        self.queue_table = QTableWidget()
+        self.queue_table.setColumnCount(6)
+        self.queue_table.setHorizontalHeaderLabels([
+            "Job ID", "Video Title", "Status", "Source File", "Updated", "Error",
+        ])
+        self.queue_table.setAlternatingRowColors(True)
+        self.queue_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.queue_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.queue_table.setWordWrap(False)
+        header = self.queue_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.queue_table)
+        return page
+
+    def refresh_queue(self):
+        try:
+            jobs = self.database.get_all_queue_jobs(limit=10000)
+            self.queue_table.setRowCount(len(jobs))
+            for row_index, job in enumerate(jobs):
+                values = [
+                    str(job.get("id", "")),
+                    str(job.get("title", "")),
+                    str(job.get("status", "")),
+                    str(job.get("video_file", "")),
+                    str(job.get("updated_at", "")),
+                    str(job.get("error") or ""),
+                ]
+                for column_index, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setFlags(
+                        item.flags() & ~Qt.ItemFlag.ItemIsEditable
+                    )
+                    self.queue_table.setItem(row_index, column_index, item)
+        except Exception as error:
+            print(f"Could not refresh upload queue: {error}")
 
     def create_history_page(self):
         page = QWidget()
