@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from app.database.database import Database
 from app.core.upload_history import UploadHistory
 from app.core.youtube_uploader import YouTubeUploader
+from app.core.paths import get_token_path
 from app.core.upload_service import UploadService
 from app.ui.queue_page import QueuePage
 
@@ -826,10 +827,7 @@ class YouTubeManagerWindow(QMainWindow):
         return page
 
     def refresh_token_status(self):
-        token_path = os.path.join(
-            r"G:\YouTubeManagerAI\development",
-            "oauth_token.json",
-        )
+        token_path = get_token_path()
 
         if os.path.exists(token_path):
             self.token_status_label.setText("OAuth token: Found")
