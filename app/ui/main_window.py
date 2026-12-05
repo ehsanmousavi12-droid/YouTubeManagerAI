@@ -1209,6 +1209,34 @@ class YouTubeManagerWindow(QMainWindow):
             )
 
 
+    def closeEvent(self, event):
+        active_workers = []
+
+        for worker in (
+            self.upload_worker,
+            self.connection_worker,
+            getattr(self.queue_page, "worker", None),
+        ):
+            if worker is not None and worker.isRunning():
+                active_workers.append(worker)
+
+        if active_workers:
+            QMessageBox.warning(
+                self,
+                "Background Task Running",
+                (
+                    "An upload or Google authorization task is still running. "
+                    "Wait for it to finish before closing the application."
+                )
+            )
+            event.ignore()
+            return
+
+        self.refresh_timer.stop()
+        self.queue_page.refresh_timer.stop()
+        event.accept()
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("YouTube Manager AI")
