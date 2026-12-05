@@ -108,7 +108,7 @@ class MainDataImporter:
                     for field in fields
                 ]
                 source_queue_id = record.get("queue_job_id")
-                values[-1] = queue_id_map.get(source_queue_id)
+                values[-2] = queue_id_map.get(source_queue_id)
                 placeholders = ", ".join("?" for _ in fields)
                 db.execute(
                     f"INSERT INTO upload_history ({', '.join(fields)}) "
