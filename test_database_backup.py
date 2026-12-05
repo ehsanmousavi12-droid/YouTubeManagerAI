@@ -161,9 +161,99 @@ def test_restore_rejects_invalid_database_without_changing_live_data():
         assert database.get_queue_job(job_id)["title"] == "Must remain"
 
 
+
+def test_restore_migrates_legacy_database_schema():
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        live_path = os.path.join(temporary_directory, "live.db")
+        legacy_path = os.path.join(temporary_directory, "legacy.db")
+
+        live_database = Database(db_path=live_path)
+        live_database.create_queue_job(
+            video_file="current.mp4",
+            title="Current database record"
+        )
+
+        legacy_connection = sqlite3.connect(legacy_path)
+        legacy_connection.executescript("""
+            CREATE TABLE upload_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                video_id TEXT,
+                title TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                file_path TEXT NOT NULL,
+                channel_id TEXT,
+                privacy TEXT NOT NULL DEFAULT 'private',
+                status TEXT NOT NULL DEFAULT 'queued',
+                progress REAL DEFAULT 0,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE queue_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                video_file TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                category_id TEXT DEFAULT '22',
+                privacy TEXT NOT NULL DEFAULT 'private',
+                tags TEXT DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'queued',
+                result TEXT,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT INTO queue_jobs (
+                video_file, title, description, category_id,
+                privacy, tags, status, created_at, updated_at
+            )
+            VALUES (
+                'legacy.mp4', 'Legacy database record', '',
+                '22', 'private', '[]', 'queued',
+                '2026-01-01T00:00:00+00:00',
+                '2026-01-01T00:00:00+00:00'
+            );
+        """)
+        legacy_connection.commit()
+        legacy_connection.close()
+
+        live_database.restore_database(legacy_path)
+
+        restored = live_database.get_all_queue_jobs()
+        assert len(restored) == 1
+        assert restored[0]["title"] == "Legacy database record"
+
+        with live_database.connect() as connection:
+            queue_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(queue_jobs)"
+                ).fetchall()
+            }
+            history_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(upload_history)"
+                ).fetchall()
+            }
+
+        assert {
+            "owner_id",
+            "lease_expires_at",
+            "resumable_session_uri",
+            "upload_file_size",
+            "uploaded_bytes",
+            "file_signature",
+        }.issubset(queue_columns)
+        assert "queue_job_id" in history_columns
+
+
 if __name__ == "__main__":
     test_database_backup_is_consistent_and_non_destructive()
     test_database_backup_never_overwrites_a_racing_destination()
     test_restore_validates_backup_and_creates_safety_copy()
     test_restore_rejects_invalid_database_without_changing_live_data()
+    test_restore_migrates_legacy_database_schema()
     print("PASS: SQLite backup and restore are validated, safe, and non-destructive.")
