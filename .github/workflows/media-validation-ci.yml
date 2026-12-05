@@ -1,0 +1,24 @@
+name: Media Validation CI
+
+on:
+  push:
+    branches:
+      - feature/media-resolution-validation
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  media-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile application and test modules
+        run: python -m compileall -q app/core/media_validation.py tests/test_media_validation.py
+      - name: Run media validation unit tests
+        run: python -m unittest tests.test_media_validation -v
