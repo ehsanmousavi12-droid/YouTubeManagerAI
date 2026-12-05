@@ -23,6 +23,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QProgressBar,
     QMessageBox,
+    QDialog,
+    QFormLayout,
+    QDateEdit,
+    QTimeEdit,
+    QCheckBox,
+    QSpinBox,
+    QDialogButtonBox,
 )
 
 from app.database.database import Database
@@ -32,6 +39,10 @@ from app.core.upload_service import UploadService
 from app.core.backup_manager import SQLiteBackupManager
 from app.core.data_exchange import build_export_payload, export_to_json
 from app.core.main_data_importer import MainDataImporter
+from app.core.schedule_planner import SchedulePlanner
+from app.core.scheduled_publication_repository import ScheduledPublicationRepository
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 
 class UploadWorker(QThread):
@@ -293,12 +304,14 @@ class YouTubeManagerWindow(QMainWindow):
         self.refresh_dashboard()
         self.refresh_history()
         self.refresh_queue()
+        self.refresh_schedules()
         self.refresh_token_status()
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self.refresh_dashboard)
         self.refresh_timer.timeout.connect(self.refresh_history)
         self.refresh_timer.timeout.connect(self.refresh_queue)
+        self.refresh_timer.timeout.connect(self.refresh_schedules)
         self.refresh_timer.start(5000)
 
     def setup_ui(self):
@@ -766,6 +779,38 @@ class YouTubeManagerWindow(QMainWindow):
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.queue_table)
+
+        schedule_header = QHBoxLayout()
+        schedule_title = QLabel("Scheduled Publications")
+        schedule_title.setStyleSheet("font-size: 15pt; font-weight: bold;")
+        schedule_button = QPushButton("Schedule Selected Job")
+        schedule_button.setObjectName("PrimaryButton")
+        schedule_button.clicked.connect(self.schedule_selected_job)
+        schedule_refresh = QPushButton("Refresh Schedules")
+        schedule_refresh.clicked.connect(self.refresh_schedules)
+        schedule_header.addWidget(schedule_title)
+        schedule_header.addStretch()
+        schedule_header.addWidget(schedule_button)
+        schedule_header.addWidget(schedule_refresh)
+        layout.addLayout(schedule_header)
+
+        self.schedule_table = QTableWidget()
+        self.schedule_table.setColumnCount(5)
+        self.schedule_table.setHorizontalHeaderLabels([
+            "Schedule ID", "Queue Job", "Publish Time (UTC)", "Timezone", "Status",
+        ])
+        self.schedule_table.setAlternatingRowColors(True)
+        self.schedule_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.schedule_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.schedule_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.schedule_table.setMaximumHeight(190)
+        layout.addWidget(self.schedule_table)
         return page
 
     def refresh_queue(self):
@@ -789,6 +834,122 @@ class YouTubeManagerWindow(QMainWindow):
                     self.queue_table.setItem(row_index, column_index, item)
         except Exception as error:
             print(f"Could not refresh upload queue: {error}")
+
+    def refresh_schedules(self):
+        try:
+            repository = ScheduledPublicationRepository(self.database.db_path)
+            schedules = repository.list_pending()
+            self.schedule_table.setRowCount(len(schedules))
+            for row_index, schedule in enumerate(schedules):
+                values = [
+                    str(schedule["schedule_id"]),
+                    str(schedule["queue_job_id"]),
+                    str(schedule["publish_at_utc"]),
+                    str(schedule["timezone_name"]),
+                    str(schedule["status"]),
+                ]
+                for column_index, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    self.schedule_table.setItem(row_index, column_index, item)
+        except Exception as error:
+            print(f"Could not refresh scheduled publications: {error}")
+
+    def schedule_selected_job(self):
+        selected_rows = self.queue_table.selectionModel().selectedRows()
+        if not selected_rows:
+            QMessageBox.warning(
+                self, "Select a queue job",
+                "Select a queued job before scheduling publication.",
+            )
+            return
+
+        row = selected_rows[0].row()
+        job_id_item = self.queue_table.item(row, 0)
+        status_item = self.queue_table.item(row, 2)
+        if job_id_item is None or status_item is None:
+            return
+        if status_item.text() != "queued":
+            QMessageBox.warning(
+                self, "Job is not queued",
+                "Only jobs with queued status can be scheduled.",
+            )
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Schedule Publication")
+        form = QFormLayout(dialog)
+
+        publish_date = QDateEdit()
+        publish_date.setCalendarPopup(True)
+        publish_date.setDate(datetime.now().date())
+        publish_time = QTimeEdit()
+        publish_time.setDisplayFormat("HH:mm")
+        publish_time.setTime(datetime.now().time())
+        timezone_input = QLineEdit("UTC")
+        random_checkbox = QCheckBox("Choose a random time within an hour window")
+        start_hour = QSpinBox()
+        start_hour.setRange(0, 23)
+        start_hour.setValue(9)
+        end_hour = QSpinBox()
+        end_hour.setRange(0, 23)
+        end_hour.setValue(17)
+
+        form.addRow("Publication date", publish_date)
+        form.addRow("Publication time", publish_time)
+        form.addRow("IANA timezone", timezone_input)
+        form.addRow(random_checkbox)
+        form.addRow("Random window start hour", start_hour)
+        form.addRow("Random window end hour", end_hour)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        try:
+            zone_name = timezone_input.text().strip()
+            zone = ZoneInfo(zone_name)
+            selected_date = publish_date.date().toPython()
+            if random_checkbox.isChecked():
+                planned_time = SchedulePlanner().random_publish_time(
+                    selected_date,
+                    zone_name,
+                    start_hour.value(),
+                    end_hour.value(),
+                )
+            else:
+                selected_clock = publish_time.time().toPython()
+                planned_time = datetime.combine(
+                    selected_date,
+                    selected_clock,
+                    tzinfo=zone,
+                )
+
+            repository = ScheduledPublicationRepository(self.database.db_path)
+            repository.schedule(
+                int(job_id_item.text()),
+                planned_time,
+                zone_name,
+            )
+            self.refresh_schedules()
+            QMessageBox.information(
+                self,
+                "Publication scheduled",
+                f"Job {job_id_item.text()} scheduled for "
+                f"{planned_time.isoformat()}.",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not schedule publication",
+                str(error),
+            )
 
     def create_history_page(self):
         page = QWidget()
