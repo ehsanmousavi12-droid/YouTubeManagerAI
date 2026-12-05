@@ -83,6 +83,7 @@ def main():
         assert "Privacy: private" in copied_details
 
         window.queue_page.refresh_button.click()
+        app.processEvents()
         assert window.queue_page.refresh_button.text().endswith(
             "Refreshing..."
         )
