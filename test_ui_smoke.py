@@ -7,7 +7,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.database.database import Database
-from app.ui.main_window import (\n    GoogleAuthorizationDialog,\n    YouTubeConnectionWorker,\n    YouTubeManagerWindow,\n)
+from app.ui.main_window import (
+    GoogleAuthorizationDialog,
+    YouTubeConnectionWorker,
+    YouTubeManagerWindow,
+)
 
 
 def main():
