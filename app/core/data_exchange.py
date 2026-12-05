@@ -20,7 +20,7 @@ UPLOAD_FIELDS = (
     "queue_job_id",
 )
 QUEUE_FIELDS = (
-    "id", "video_file", "title", "description", "category_id", "privacy",
+    "id", "video_file", "source_video_file", "title", "description", "category_id", "privacy",
     "tags", "status", "result", "error", "created_at", "updated_at",
 )
 
