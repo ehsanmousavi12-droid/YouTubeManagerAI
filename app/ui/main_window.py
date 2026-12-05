@@ -1727,6 +1727,7 @@ class YouTubeManagerWindow(QMainWindow):
                 backup_directory,
             )
             backup_path = backup_manager.create_backup("cloud")
+            backup_manager.prune_backups(keep=10)
             object_key = f"backups/{backup_path.name}"
             uploaded_key = client.upload_file(backup_path, object_key)
             self.storage_status_label.setText(
@@ -1837,6 +1838,7 @@ class YouTubeManagerWindow(QMainWindow):
                 backup_directory,
             )
             backup_path = manager.create_backup("manual")
+            manager.prune_backups(keep=10)
             QMessageBox.information(
                 self,
                 "Backup verified",
