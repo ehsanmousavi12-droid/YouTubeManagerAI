@@ -3,8 +3,8 @@ import os
 import time
 import logging
 import tempfile
-import time
-import webbrowser
+import shutil
+import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -19,6 +19,81 @@ from app.core.paths import get_token_path
 
 
 logger = logging.getLogger(__name__)
+
+
+def find_chrome_executable():
+    """Find the installed Google Chrome executable on this computer."""
+    candidates = []
+
+    for command in ("chrome.exe", "chrome"):
+        executable = shutil.which(command)
+        if executable:
+            candidates.append(executable)
+
+    install_roots = (
+        os.environ.get("PROGRAMFILES"),
+        os.environ.get("PROGRAMFILES(X86)"),
+        os.environ.get("LOCALAPPDATA"),
+    )
+    for root in install_roots:
+        if root:
+            candidates.append(
+                os.path.join(
+                    root,
+                    "Google",
+                    "Chrome",
+                    "Application",
+                    "chrome.exe",
+                )
+            )
+
+    if os.name == "nt":
+        try:
+            import winreg
+
+            registry_locations = (
+                r"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe",
+                r"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe",
+            )
+            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                for location in registry_locations:
+                    try:
+                        with winreg.OpenKey(hive, location) as key:
+                            executable, _ = winreg.QueryValueEx(key, None)
+                        candidates.append(executable)
+                    except OSError:
+                        continue
+        except ImportError:
+            pass
+
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return os.path.abspath(candidate)
+
+    raise FileNotFoundError(
+        "Google Chrome was not found. Install Google Chrome and try again."
+    )
+
+
+def open_google_authorization_browser(authorization_url):
+    """Open Google's OAuth page in a compact, ordinary Chrome window."""
+    parsed_url = urlparse(authorization_url)
+    if (
+        parsed_url.scheme != "https"
+        or parsed_url.hostname != "accounts.google.com"
+    ):
+        raise ValueError("Refusing to open a non-Google authorization URL.")
+
+    chrome_executable = find_chrome_executable()
+    return subprocess.Popen(
+        [
+            chrome_executable,
+            "--new-window",
+            "--window-size=760,850",
+            authorization_url,
+        ],
+        close_fds=True,
+    )
 
 
 class YouTubeUploader:
@@ -122,15 +197,7 @@ class YouTubeUploader:
                 include_granted_scopes="true"
             )
 
-            if not webbrowser.open(
-                authorization_url,
-                new=1,
-                autoraise=True
-            ):
-                raise RuntimeError(
-                    "Could not open the browser. Check your default browser "
-                    "settings and try again."
-                )
+            open_google_authorization_browser(authorization_url)
 
             deadline = time.monotonic() + timeout
             while "authorization_response" not in callback:
