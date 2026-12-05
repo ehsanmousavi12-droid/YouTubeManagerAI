@@ -76,11 +76,16 @@ def run_test():
             privacy="private"
         )
 
+        # Session operations require the current queue-job owner.
+        owner_id = "expired-session-test-owner"
+        assert database.claim_queue_job(job_id, owner_id)
+
         # Simulate an existing saved upload session.
         store.save_session(
             job_id=job_id,
             session_uri=SESSION_URI,
-            file_path=TEST_VIDEO
+            file_path=TEST_VIDEO,
+            owner_id=owner_id
         )
 
         fake_http = FakeHTTP()
@@ -96,7 +101,8 @@ def run_test():
                 job_id=job_id,
                 video_file=TEST_VIDEO,
                 title="Expired Session Test",
-                privacy="private"
+                privacy="private",
+                owner_id=owner_id
             )
 
         except RuntimeError as error:
