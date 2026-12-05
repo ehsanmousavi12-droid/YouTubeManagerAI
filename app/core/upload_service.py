@@ -1,7 +1,8 @@
 
 import logging
+import hashlib
+from pathlib import Path
 
-from app.core.youtube_uploader import YouTubeUploader
 from app.database.database import Database
 
 
@@ -14,11 +15,110 @@ class UploadService:
         self,
         uploader=None,
         database=None,
-        resumable_uploader=None
+        resumable_uploader=None,
+        preflight=None,
+        media_processor=None
     ):
-        self.uploader = uploader or YouTubeUploader()
+        if uploader is None:
+            from app.core.youtube_uploader import YouTubeUploader
+            uploader = YouTubeUploader()
+        self.uploader = uploader
         self.database = database or Database()
         self.resumable_uploader = resumable_uploader
+        self.preflight = preflight
+        self.media_processor = media_processor
+
+    def enqueue(
+        self,
+        video_file,
+        title,
+        description="",
+        category_id="22",
+        privacy="private",
+        tags=None,
+    ):
+        """Create a durable queue job and history record without uploading."""
+        import os
+
+        if not video_file or not os.path.isfile(video_file):
+            raise FileNotFoundError(video_file or "Video file is required.")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("Video title cannot be empty.")
+        if privacy not in ("private", "unlisted", "public"):
+            raise ValueError("Invalid privacy setting.")
+
+        channel = self.uploader.get_channel()
+        return self.database.create_queue_job_with_history(
+            video_file=video_file,
+            title=title.strip(),
+            description=description,
+            category_id=category_id,
+            privacy=privacy,
+            tags=tags,
+            channel_id=channel["id"],
+        )
+
+    def _run_upload_preflight(self, video_file):
+        """Validate media and compare it with previously completed uploads."""
+        if self.preflight is None:
+            from app.core.upload_preflight import UploadPreflight
+            self.preflight = UploadPreflight()
+
+        records = self.database.get_all_uploads(limit=1000)
+        completed_records = [
+            record for record in records
+            if record.get("status") == "completed"
+        ]
+        report = self.preflight.evaluate(
+            video_file,
+            upload_records=completed_records,
+            reject_duplicates=True,
+        )
+        if not report.accepted:
+            details = "; ".join(report.errors) or "Preflight validation failed."
+            raise ValueError(f"Upload preflight rejected this video: {details}")
+        logger.info(
+            "Upload preflight accepted '%s': %s",
+            video_file,
+            report.resolution.message if report.resolution else "resolution accepted",
+        )
+        return report
+
+    def _prepare_media_for_upload(self, video_file, report, job_id, owner_id):
+        resolution = getattr(report, "resolution", None)
+        if not resolution or not resolution.requires_downscale:
+            return video_file
+
+        source = Path(video_file).expanduser().resolve()
+        source_stat = source.stat()
+        signature = hashlib.sha256(
+            f"{source}|{source_stat.st_size}|{source_stat.st_mtime_ns}".encode("utf-8")
+        ).hexdigest()
+        from app.core.app_paths import get_data_directory
+        output_directory = get_data_directory() / "processed"
+        output_directory.mkdir(parents=True, exist_ok=True)
+        output_path = output_directory / f"{signature}_1440p.mp4"
+
+        if self.media_processor is None:
+            from app.core.ffmpeg_processing import FFmpegProcessor
+            self.media_processor = FFmpegProcessor()
+
+        self.media_processor.process(
+            source,
+            output_path,
+            overwrite=output_path.exists(),
+        )
+        self.database.update_queue_job_media_path(
+            job_id,
+            owner_id,
+            str(output_path),
+        )
+        logger.info(
+            "Prepared normalized upload media for queue job %s: %s",
+            job_id,
+            output_path,
+        )
+        return str(output_path)
 
     def _get_resumable_uploader(self):
         if self.resumable_uploader is None:
@@ -186,6 +286,14 @@ class UploadService:
                 status="uploading",
                 progress=0,
                 clear_error=True
+            )
+
+            source_candidate = queue_job.get("source_video_file") or video_file
+            if not Path(source_candidate).expanduser().is_file():
+                source_candidate = video_file
+            preflight_report = self._run_upload_preflight(source_candidate)
+            video_file = self._prepare_media_for_upload(
+                source_candidate, preflight_report, job_id, owner_id
             )
 
             def report_progress(percentage):

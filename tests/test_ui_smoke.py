@@ -1,0 +1,48 @@
+"""Windows/offscreen smoke test for the PySide6 desktop shell."""
+import os
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_ORIGINAL_DATA_DIR = os.environ.get("YOUTUBE_MANAGER_DATA_DIR")
+_TEST_DATA = tempfile.TemporaryDirectory()
+os.environ["YOUTUBE_MANAGER_DATA_DIR"] = _TEST_DATA.name
+
+from PySide6.QtWidgets import QApplication
+
+from app.ui.main_window import YouTubeManagerWindow
+
+
+class DesktopUiSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or QApplication([])
+    
+    @classmethod
+    def tearDownClass(cls):
+        for widget in cls.application.topLevelWidgets():
+            widget.close()
+            widget.deleteLater()
+        cls.application.processEvents()
+        _TEST_DATA.cleanup()
+        if _ORIGINAL_DATA_DIR is None:
+            os.environ.pop("YOUTUBE_MANAGER_DATA_DIR", None)
+        else:
+            os.environ["YOUTUBE_MANAGER_DATA_DIR"] = _ORIGINAL_DATA_DIR
+
+    def test_main_window_builds_all_primary_pages(self):
+        window = YouTubeManagerWindow()
+        self.assertEqual(window.pages.count(), 5)
+        self.assertEqual(window.windowTitle(), "YouTube Manager AI")
+        self.assertIsNotNone(window.database)
+        self.assertIsNotNone(window.queue_table)
+        self.assertIsNotNone(window.schedule_table)
+        self.assertIsNotNone(window.github_repo_input)
+        self.assertIsNotNone(window.github_status_label)
+        window.close()
+        window.deleteLater()
+        self.application.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,8 @@
+PySide6==6.12.1
+google-api-python-client==2.202.0
+google-auth==2.63.2
+google-auth-oauthlib==1.5.0
+requests>=2.32,<3
+tzdata>=2025.2
+PyInstaller==6.22.3
+keyring>=25.6,<26

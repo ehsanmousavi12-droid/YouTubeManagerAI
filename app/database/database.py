@@ -5,16 +5,15 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 
+from app.core.app_paths import get_database_path
 
-BASE_DIR = r"G:\YouTubeManagerAI\development"
-DB_DIR = os.path.join(BASE_DIR, "app", "database")
-DB_PATH = os.path.join(DB_DIR, "youtube_manager.db")
-
+DB_PATH = str(get_database_path())
 
 class Database:
 
-    def __init__(self, db_path=DB_PATH):
-        self.db_path = os.path.abspath(db_path)
+    def __init__(self, db_path=None):
+        selected_path = db_path if db_path is not None else get_database_path()
+        self.db_path = os.path.abspath(selected_path)
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self.initialize()
 
@@ -104,7 +103,8 @@ class Database:
                 "resumable_session_uri": "TEXT",
                 "upload_file_size": "INTEGER",
                 "uploaded_bytes": "INTEGER DEFAULT 0",
-                "file_signature": "TEXT"
+                "file_signature": "TEXT",
+                "source_video_file": "TEXT"
             }
 
             for column, definition in migrations.items():
@@ -314,11 +314,12 @@ class Database:
         with self.connect() as db:
             cursor = db.execute("""
                 INSERT INTO queue_jobs (
-                    video_file, title, description, category_id,
+                    video_file, source_video_file, title, description, category_id,
                     privacy, tags, status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
             """, (
+                video_file,
                 video_file,
                 title,
                 description,
@@ -361,11 +362,12 @@ class Database:
 
             queue_cursor = db.execute("""
                 INSERT INTO queue_jobs (
-                    video_file, title, description, category_id,
+                    video_file, source_video_file, title, description, category_id,
                     privacy, tags, status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
             """, (
+                video_file,
                 video_file,
                 title,
                 description,
@@ -441,6 +443,33 @@ class Database:
                 jobs.append(job)
 
             return jobs
+
+    def update_queue_job_media_path(self, job_id, owner_id, processed_file):
+        """Persist a normalized media path while retaining the original source."""
+        if not owner_id:
+            raise ValueError("Queue-job owner ID is required.")
+        if not processed_file:
+            raise ValueError("Processed media path is required.")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.connect() as db:
+            cursor = db.execute("""
+                UPDATE queue_jobs
+                SET source_video_file = COALESCE(source_video_file, video_file),
+                    video_file = ?,
+                    file_signature = NULL,
+                    upload_file_size = NULL,
+                    uploaded_bytes = 0,
+                    resumable_session_uri = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                  AND status = 'uploading'
+                  AND owner_id = ?
+            """, (processed_file, now, job_id, owner_id))
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    "Could not persist normalized media path: "
+                    "queue job is missing or ownership was lost."
+                )
 
     def update_queue_job(
         self,

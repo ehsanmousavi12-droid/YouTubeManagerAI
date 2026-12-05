@@ -1,6 +1,8 @@
 
 import sys
 import os
+import json
+import keyring
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtWidgets import (
@@ -22,12 +24,29 @@ from PySide6.QtWidgets import (
     QComboBox,
     QProgressBar,
     QMessageBox,
+    QDialog,
+    QFormLayout,
+    QDateEdit,
+    QTimeEdit,
+    QCheckBox,
+    QSpinBox,
+    QDialogButtonBox,
+    QInputDialog,
 )
 
 from app.database.database import Database
 from app.core.upload_history import UploadHistory
 from app.core.youtube_uploader import YouTubeUploader
 from app.core.upload_service import UploadService
+from app.core.backup_manager import SQLiteBackupManager
+from app.core.data_exchange import build_export_payload, export_to_json
+from app.core.main_data_importer import MainDataImporter
+from app.core.schedule_planner import SchedulePlanner
+from app.core.scheduled_publication_repository import ScheduledPublicationRepository
+from app.core.persistent_upload_queue import PersistentUploadQueue
+from app.core.github_data_sync import GitHubDataSyncClient
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 
 class UploadWorker(QThread):
@@ -75,6 +94,60 @@ class UploadWorker(QThread):
             self.upload_failed.emit(str(error))
 
 
+class QueueProcessingWorker(QThread):
+    batch_finished = Signal(object)
+
+    def __init__(self, database_path, jobs):
+        super().__init__()
+        self.database_path = database_path
+        self.jobs = jobs
+
+    def run(self):
+        outcomes = []
+        try:
+            database = Database(self.database_path)
+            service = UploadService(database=database)
+            queue = PersistentUploadQueue(
+                upload_service=service,
+                database=database,
+            )
+            schedules = ScheduledPublicationRepository(self.database_path)
+
+            for entry in self.jobs:
+                job_id = int(entry["queue_job_id"])
+                try:
+                    result = queue.process_job(job_id)
+                    schedule_id = entry.get("schedule_id")
+                    if schedule_id is not None:
+                        schedules.set_status(schedule_id, "dispatched")
+                    outcomes.append({
+                        "job_id": job_id,
+                        "success": True,
+                        "result": result,
+                    })
+                except Exception as error:
+                    schedule_id = entry.get("schedule_id")
+                    if schedule_id is not None:
+                        try:
+                            schedules.set_status(schedule_id, "failed")
+                        except Exception as status_error:
+                            error.add_note(
+                                f"Could not mark schedule as failed: {status_error}"
+                            )
+                    outcomes.append({
+                        "job_id": job_id,
+                        "success": False,
+                        "error": str(error),
+                    })
+        except Exception as error:
+            outcomes.append({
+                "job_id": None,
+                "success": False,
+                "error": str(error),
+            })
+        self.batch_finished.emit(outcomes)
+
+
 class YouTubeManagerWindow(QMainWindow):
 
     def __init__(self):
@@ -86,6 +159,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.database = Database()
         self.upload_history = UploadHistory(self.database)
         self.upload_worker = None
+        self.queue_worker = None
         self.selected_video_file = ""
 
         self.setStyleSheet("""
@@ -288,11 +362,15 @@ class YouTubeManagerWindow(QMainWindow):
         self.setup_ui()
         self.refresh_dashboard()
         self.refresh_history()
+        self.refresh_queue()
+        self.refresh_schedules()
         self.refresh_token_status()
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self.refresh_dashboard)
         self.refresh_timer.timeout.connect(self.refresh_history)
+        self.refresh_timer.timeout.connect(self.refresh_queue)
+        self.refresh_timer.timeout.connect(self.refresh_schedules)
         self.refresh_timer.start(5000)
 
     def setup_ui(self):
@@ -335,7 +413,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self.create_dashboard_page())
         self.pages.addWidget(self.create_upload_page())
-        self.pages.addWidget(self.create_placeholder_page("Queue"))
+        self.pages.addWidget(self.create_queue_page())
         self.pages.addWidget(self.create_history_page())
         self.pages.addWidget(self.create_settings_page())
 
@@ -520,12 +598,17 @@ class YouTubeManagerWindow(QMainWindow):
         self.upload_status_label.setStyleSheet("color: #aaaaaa;")
         layout.addWidget(self.upload_status_label)
 
-        self.start_upload_button = QPushButton(
-            "Start YouTube Upload"
+        upload_actions = QHBoxLayout()
+        self.add_to_queue_button = QPushButton("Add to Queue")
+        self.add_to_queue_button.clicked.connect(
+            self.add_current_video_to_queue
         )
+        self.start_upload_button = QPushButton("Start YouTube Upload")
         self.start_upload_button.setObjectName("PrimaryButton")
         self.start_upload_button.clicked.connect(self.start_upload)
-        layout.addWidget(self.start_upload_button)
+        upload_actions.addWidget(self.add_to_queue_button)
+        upload_actions.addWidget(self.start_upload_button)
+        layout.addLayout(upload_actions)
 
         layout.addStretch()
         return page
@@ -718,6 +801,338 @@ class YouTubeManagerWindow(QMainWindow):
 
         return page
 
+    def create_queue_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(15)
+
+        header_layout = QHBoxLayout()
+        title = QLabel("Upload Queue")
+        title.setObjectName("PageTitle")
+        refresh_button = QPushButton("Refresh")
+        refresh_button.clicked.connect(self.refresh_queue)
+        header_layout.addWidget(title)
+        header_layout.addStretch()
+        header_layout.addWidget(refresh_button)
+        layout.addLayout(header_layout)
+
+        description = QLabel(
+            "Persistent upload jobs, including queued, active, completed, "
+            "failed, and interrupted work."
+        )
+        description.setStyleSheet("color: #999999;")
+        layout.addWidget(description)
+
+        self.queue_table = QTableWidget()
+        self.queue_table.setColumnCount(6)
+        self.queue_table.setHorizontalHeaderLabels([
+            "Job ID", "Video Title", "Status", "Source File", "Updated", "Error",
+        ])
+        self.queue_table.setAlternatingRowColors(True)
+        self.queue_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.queue_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.queue_table.setWordWrap(False)
+        header = self.queue_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.queue_table)
+
+        schedule_header = QHBoxLayout()
+        schedule_title = QLabel("Scheduled Publications")
+        schedule_title.setStyleSheet("font-size: 15pt; font-weight: bold;")
+        schedule_button = QPushButton("Schedule Selected Job")
+        schedule_button.setObjectName("PrimaryButton")
+        schedule_button.clicked.connect(self.schedule_selected_job)
+        upload_now_button = QPushButton("Upload Selected Now")
+        upload_now_button.clicked.connect(self.process_selected_queue_job)
+        due_button = QPushButton("Process Due Schedules")
+        due_button.setObjectName("PrimaryButton")
+        due_button.clicked.connect(self.process_due_scheduled_jobs)
+        schedule_refresh = QPushButton("Refresh Schedules")
+        schedule_refresh.clicked.connect(self.refresh_schedules)
+        schedule_header.addWidget(schedule_title)
+        schedule_header.addStretch()
+        schedule_header.addWidget(upload_now_button)
+        schedule_header.addWidget(schedule_button)
+        schedule_header.addWidget(due_button)
+        schedule_header.addWidget(schedule_refresh)
+        layout.addLayout(schedule_header)
+
+        self.schedule_table = QTableWidget()
+        self.schedule_table.setColumnCount(5)
+        self.schedule_table.setHorizontalHeaderLabels([
+            "Schedule ID", "Queue Job", "Publish Time (UTC)", "Timezone", "Status",
+        ])
+        self.schedule_table.setAlternatingRowColors(True)
+        self.schedule_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.schedule_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.schedule_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.schedule_table.setMaximumHeight(190)
+        layout.addWidget(self.schedule_table)
+        return page
+
+    def refresh_queue(self):
+        try:
+            jobs = self.database.get_all_queue_jobs(limit=10000)
+            self.queue_table.setRowCount(len(jobs))
+            for row_index, job in enumerate(jobs):
+                values = [
+                    str(job.get("id", "")),
+                    str(job.get("title", "")),
+                    str(job.get("status", "")),
+                    str(job.get("video_file", "")),
+                    str(job.get("updated_at", "")),
+                    str(job.get("error") or ""),
+                ]
+                for column_index, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setFlags(
+                        item.flags() & ~Qt.ItemFlag.ItemIsEditable
+                    )
+                    self.queue_table.setItem(row_index, column_index, item)
+        except Exception as error:
+            print(f"Could not refresh upload queue: {error}")
+
+    def add_current_video_to_queue(self):
+        if not self.selected_video_file or not os.path.isfile(self.selected_video_file):
+            QMessageBox.warning(self, "Select a video", "Choose an existing video file first.")
+            return
+        title = self.title_input.text().strip()
+        if not title:
+            QMessageBox.warning(self, "Missing title", "Enter a video title first.")
+            return
+
+        tags = [
+            tag.strip()
+            for tag in self.tags_input.text().split(",")
+            if tag.strip()
+        ]
+        self.add_to_queue_button.setEnabled(False)
+        try:
+            result = UploadService(database=self.database).enqueue(
+                video_file=self.selected_video_file,
+                title=title,
+                description=self.description_input.toPlainText(),
+                category_id=self.category_combo.currentData(),
+                privacy=self.privacy_combo.currentData(),
+                tags=tags,
+            )
+            self.upload_status_label.setText(
+                f"Added to queue. Job ID: {result['job_id']}"
+            )
+            self.refresh_queue()
+            self.refresh_history()
+            self.refresh_dashboard()
+            QMessageBox.information(
+                self,
+                "Added to queue",
+                f"Job {result['job_id']} is saved and has not been uploaded.",
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Could not add to queue", str(error))
+        finally:
+            self.add_to_queue_button.setEnabled(True)
+
+    def process_selected_queue_job(self):
+        if self.queue_worker is not None:
+            QMessageBox.warning(self, "Queue busy", "A queue-processing task is already running.")
+            return
+        selected_rows = self.queue_table.selectionModel().selectedRows()
+        if not selected_rows:
+            QMessageBox.warning(self, "Select a queue job", "Select a queued job first.")
+            return
+        row = selected_rows[0].row()
+        job_id_item = self.queue_table.item(row, 0)
+        status_item = self.queue_table.item(row, 2)
+        if job_id_item is None or status_item is None or status_item.text() != "queued":
+            QMessageBox.warning(self, "Job is not queued", "Only queued jobs can be uploaded.")
+            return
+        pending = ScheduledPublicationRepository(self.database.db_path).list_pending()
+        if any(int(item["queue_job_id"]) == int(job_id_item.text()) for item in pending):
+            QMessageBox.warning(
+                self,
+                "Job has a schedule",
+                "This job has a pending schedule. Use Process Due Schedules when its time arrives.",
+            )
+            return
+        self.start_queue_processing([{"queue_job_id": int(job_id_item.text())}])
+
+    def process_due_scheduled_jobs(self):
+        if self.queue_worker is not None:
+            QMessageBox.warning(self, "Queue busy", "A queue-processing task is already running.")
+            return
+        repository = ScheduledPublicationRepository(self.database.db_path)
+        due = repository.list_due()
+        if not due:
+            QMessageBox.information(
+                self,
+                "No schedules due",
+                "There are no scheduled publications due yet.",
+            )
+            return
+        jobs = [
+            {"queue_job_id": item["queue_job_id"], "schedule_id": item["schedule_id"]}
+            for item in due
+        ]
+        self.start_queue_processing(jobs)
+
+    def start_queue_processing(self, jobs):
+        self.queue_worker = QueueProcessingWorker(self.database.db_path, jobs)
+        self.queue_worker.batch_finished.connect(self.handle_queue_batch_finished)
+        self.queue_worker.finished.connect(self.queue_worker_finished)
+        self.queue_worker.start()
+
+    def handle_queue_batch_finished(self, outcomes):
+        self.refresh_queue()
+        self.refresh_history()
+        self.refresh_dashboard()
+        self.refresh_schedules()
+        succeeded = [item for item in outcomes if item["success"]]
+        failed = [item for item in outcomes if not item["success"]]
+        summary = (
+            f"Completed: {len(succeeded)}\n"
+            f"Failed: {len(failed)}"
+        )
+        if failed:
+            summary += "\n\n" + "\n".join(
+                f"Job {item['job_id']}: {item['error']}" for item in failed
+            )
+            QMessageBox.warning(self, "Queue processing finished", summary)
+        else:
+            QMessageBox.information(self, "Queue processing finished", summary)
+
+    def queue_worker_finished(self):
+        self.queue_worker = None
+
+    def refresh_schedules(self):
+        try:
+            repository = ScheduledPublicationRepository(self.database.db_path)
+            schedules = repository.list_all()
+            self.schedule_table.setRowCount(len(schedules))
+            for row_index, schedule in enumerate(schedules):
+                values = [
+                    str(schedule["schedule_id"]),
+                    str(schedule["queue_job_id"]),
+                    str(schedule["publish_at_utc"]),
+                    str(schedule["timezone_name"]),
+                    str(schedule["status"]),
+                ]
+                for column_index, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    self.schedule_table.setItem(row_index, column_index, item)
+        except Exception as error:
+            print(f"Could not refresh scheduled publications: {error}")
+
+    def schedule_selected_job(self):
+        selected_rows = self.queue_table.selectionModel().selectedRows()
+        if not selected_rows:
+            QMessageBox.warning(
+                self, "Select a queue job",
+                "Select a queued job before scheduling publication.",
+            )
+            return
+
+        row = selected_rows[0].row()
+        job_id_item = self.queue_table.item(row, 0)
+        status_item = self.queue_table.item(row, 2)
+        if job_id_item is None or status_item is None:
+            return
+        if status_item.text() != "queued":
+            QMessageBox.warning(
+                self, "Job is not queued",
+                "Only jobs with queued status can be scheduled.",
+            )
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Schedule Publication")
+        form = QFormLayout(dialog)
+
+        publish_date = QDateEdit()
+        publish_date.setCalendarPopup(True)
+        publish_date.setDate(datetime.now().date())
+        publish_time = QTimeEdit()
+        publish_time.setDisplayFormat("HH:mm")
+        publish_time.setTime(datetime.now().time())
+        timezone_input = QLineEdit("UTC")
+        random_checkbox = QCheckBox("Choose a random time within an hour window")
+        start_hour = QSpinBox()
+        start_hour.setRange(0, 23)
+        start_hour.setValue(9)
+        end_hour = QSpinBox()
+        end_hour.setRange(0, 23)
+        end_hour.setValue(17)
+
+        form.addRow("Publication date", publish_date)
+        form.addRow("Publication time", publish_time)
+        form.addRow("IANA timezone", timezone_input)
+        form.addRow(random_checkbox)
+        form.addRow("Random window start hour", start_hour)
+        form.addRow("Random window end hour", end_hour)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        try:
+            zone_name = timezone_input.text().strip()
+            zone = ZoneInfo(zone_name)
+            selected_date = publish_date.date().toPython()
+            if random_checkbox.isChecked():
+                planned_time = SchedulePlanner().random_publish_time(
+                    selected_date,
+                    zone_name,
+                    start_hour.value(),
+                    end_hour.value(),
+                )
+            else:
+                selected_clock = publish_time.time().toPython()
+                planned_time = datetime.combine(
+                    selected_date,
+                    selected_clock,
+                    tzinfo=zone,
+                )
+
+            repository = ScheduledPublicationRepository(self.database.db_path)
+            repository.schedule(
+                int(job_id_item.text()),
+                planned_time,
+                zone_name,
+            )
+            self.refresh_schedules()
+            QMessageBox.information(
+                self,
+                "Publication scheduled",
+                f"Job {job_id_item.text()} scheduled for "
+                f"{planned_time.isoformat()}.",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not schedule publication",
+                str(error),
+            )
+
     def create_history_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -836,8 +1251,271 @@ class YouTubeManagerWindow(QMainWindow):
         card_layout.addWidget(self.connect_button)
 
         layout.addWidget(account_card)
+
+        data_card = QFrame()
+        data_card.setObjectName("SettingsCard")
+        data_layout = QVBoxLayout(data_card)
+        data_layout.setContentsMargins(22, 22, 22, 22)
+        data_layout.setSpacing(12)
+
+        data_title = QLabel("Data Backup and Export")
+        data_title.setStyleSheet("font-size: 16pt; font-weight: bold;")
+        data_layout.addWidget(data_title)
+
+        data_description = QLabel(
+            "Create a verified local database backup or export upload history "
+            "and queue records as portable JSON. OAuth tokens and resumable "
+            "session secrets are excluded."
+        )
+        data_description.setWordWrap(True)
+        data_description.setStyleSheet("color: #999999;")
+        data_layout.addWidget(data_description)
+
+        backup_button = QPushButton("Create Verified Database Backup")
+        backup_button.setObjectName("PrimaryButton")
+        backup_button.clicked.connect(self.create_database_backup)
+        data_layout.addWidget(backup_button)
+
+        export_button = QPushButton("Export Main Data to JSON")
+        export_button.setObjectName("PrimaryButton")
+        export_button.clicked.connect(self.export_main_data)
+        data_layout.addWidget(export_button)
+
+        import_button = QPushButton("Import Main Data from JSON")
+        import_button.setObjectName("PrimaryButton")
+        import_button.clicked.connect(self.import_main_data)
+        data_layout.addWidget(import_button)
+
+        layout.addWidget(data_card)
+
+        github_card = QFrame()
+        github_card.setObjectName("SettingsCard")
+        github_layout = QVBoxLayout(github_card)
+        github_layout.setContentsMargins(22, 22, 22, 22)
+        github_layout.setSpacing(12)
+
+        github_title = QLabel("Private GitHub Data Sync")
+        github_title.setStyleSheet("font-size: 16pt; font-weight: bold;")
+        github_layout.addWidget(github_title)
+
+        github_description = QLabel(
+            "Store the sanitized main-data export in a private GitHub repository. "
+            "The application refuses to sync with public repositories. "
+            "Your GitHub token is stored in the Windows credential store."
+        )
+        github_description.setWordWrap(True)
+        github_description.setStyleSheet("color: #999999;")
+        github_layout.addWidget(github_description)
+
+        self.github_repo_input = QLineEdit(
+            "ehsanmousavi12-droid/YouTubeManagerAI"
+        )
+        self.github_repo_input.setPlaceholderText("owner/repository")
+        github_layout.addWidget(self.github_repo_input)
+
+        github_actions = QHBoxLayout()
+        github_token_button = QPushButton("Save GitHub Token")
+        github_token_button.clicked.connect(self.save_github_token)
+        github_export_button = QPushButton("Export to GitHub")
+        github_export_button.setObjectName("PrimaryButton")
+        github_export_button.clicked.connect(self.export_to_github)
+        github_import_button = QPushButton("Import from GitHub")
+        github_import_button.clicked.connect(self.import_from_github)
+        github_actions.addWidget(github_token_button)
+        github_actions.addWidget(github_export_button)
+        github_actions.addWidget(github_import_button)
+        github_layout.addLayout(github_actions)
+
+        self.github_status_label = QLabel("GitHub sync: Not configured")
+        self.github_status_label.setWordWrap(True)
+        self.github_status_label.setStyleSheet("color: #aaaaaa;")
+        github_layout.addWidget(self.github_status_label)
+
+        layout.addWidget(github_card)
         layout.addStretch()
         return page
+
+    def _github_sync_client(self):
+        token = keyring.get_password("YouTubeManagerAI", "github_personal_access_token")
+        if not token:
+            raise RuntimeError("Save a GitHub token before using data sync.")
+        repository = self.github_repo_input.text().strip()
+        return GitHubDataSyncClient(token, repository)
+
+    def save_github_token(self):
+        token, accepted = QInputDialog.getText(
+            self,
+            "GitHub Access Token",
+            "Enter a fine-grained GitHub token with Contents read/write access "
+            "to the private data repository:",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted or not token.strip():
+            return
+        try:
+            keyring.set_password(
+                "YouTubeManagerAI",
+                "github_personal_access_token",
+                token.strip(),
+            )
+            self.github_status_label.setText(
+                "GitHub sync: Token saved in the operating-system credential store."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not save GitHub token",
+                f"Credential storage failed:\n{error}",
+            )
+
+    def export_to_github(self):
+        try:
+            client = self._github_sync_client()
+            uploads = self.database.get_all_uploads(limit=1000000)
+            queue_jobs = self.database.get_all_queue_jobs(limit=1000000)
+            result = client.export_records(uploads, queue_jobs)
+            self.github_status_label.setText(
+                f"GitHub sync: Exported {len(uploads)} upload records and "
+                f"{len(queue_jobs)} queue jobs to {result['path']}."
+            )
+            QMessageBox.information(
+                self,
+                "GitHub export completed",
+                "Main application data was exported to the verified private repository.",
+            )
+        except Exception as error:
+            self.github_status_label.setText(f"GitHub sync: {error}")
+            QMessageBox.critical(self, "GitHub export failed", str(error))
+
+    def import_from_github(self):
+        confirmation = QMessageBox.question(
+            self,
+            "Confirm GitHub import",
+            "Import and merge the sanitized main-data file from the private "
+            "GitHub repository into this local database? Existing records "
+            "will be preserved and matching records skipped.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            client = self._github_sync_client()
+            result = client.import_into_database(self.database.db_path)
+            self.refresh_dashboard()
+            self.refresh_history()
+            self.refresh_queue()
+            self.refresh_schedules()
+            self.github_status_label.setText(
+                "GitHub sync: Import completed. "
+                f"Queue added: {result['queue_jobs_inserted']}; "
+                f"uploads added: {result['upload_history_inserted']}."
+            )
+            QMessageBox.information(
+                self,
+                "GitHub import completed",
+                "Main application data was merged successfully.",
+            )
+        except Exception as error:
+            self.github_status_label.setText(f"GitHub sync: {error}")
+            QMessageBox.critical(self, "GitHub import failed", str(error))
+
+    def create_database_backup(self):
+        try:
+            backup_directory = os.path.join(
+                os.path.dirname(self.database.db_path),
+                "backups",
+            )
+            manager = SQLiteBackupManager(
+                self.database.db_path,
+                backup_directory,
+            )
+            backup_path = manager.create_backup("manual")
+            QMessageBox.information(
+                self,
+                "Backup verified",
+                f"Database backup created and integrity-checked:\n{backup_path}",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Backup failed",
+                f"Could not create database backup:\n{error}",
+            )
+
+    def export_main_data(self):
+        target_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export YouTube Manager AI Main Data",
+            "youtube_manager_main_data.json",
+            "JSON files (*.json)",
+        )
+        if not target_path:
+            return
+
+        try:
+            uploads = self.database.get_all_uploads(limit=1000000)
+            queue_jobs = self.database.get_all_queue_jobs(limit=1000000)
+            payload = build_export_payload(uploads, queue_jobs)
+            json_text = export_to_json(payload)
+            with open(target_path, "w", encoding="utf-8") as export_file:
+                export_file.write(json_text)
+            QMessageBox.information(
+                self,
+                "Export completed",
+                f"Main data exported successfully:\n{target_path}",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Export failed",
+                f"Could not export main data:\n{error}",
+            )
+
+    def import_main_data(self):
+        source_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import YouTube Manager AI Main Data",
+            "",
+            "JSON files (*.json)",
+        )
+        if not source_path:
+            return
+
+        confirmation = QMessageBox.question(
+            self,
+            "Confirm data import",
+            "This will merge imported queue and upload-history records into "
+            "the local database. Existing records are preserved and matching "
+            "records are skipped. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            with open(source_path, "r", encoding="utf-8") as import_file:
+                payload = json.load(import_file)
+            importer = MainDataImporter(self.database.db_path)
+            result = importer.import_payload(payload)
+            QMessageBox.information(
+                self,
+                "Import completed",
+                "Main data merged successfully.\n"
+                f"Queue jobs added: {result['queue_jobs_inserted']}\n"
+                f"Queue jobs skipped: {result['queue_jobs_skipped']}\n"
+                f"Upload records added: {result['upload_history_inserted']}\n"
+                f"Upload records skipped: {result['upload_history_skipped']}",
+            )
+            self.refresh_dashboard()
+            self.refresh_history()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Import failed",
+                f"Could not import main data:\n{error}",
+            )
 
     def refresh_token_status(self):
         token_path = os.path.join(
