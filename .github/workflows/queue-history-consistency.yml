@@ -93,6 +93,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python test_youtube_uploader_token_path.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python test_oauth_authorization.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-package-build:
     runs-on: windows-latest
