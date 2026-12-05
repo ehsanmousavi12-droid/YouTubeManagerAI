@@ -47,6 +47,11 @@ class DesktopUiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(window.storage_provider_combo)
         self.assertIsNotNone(window.storage_endpoint_input)
         self.assertIsNotNone(window.storage_status_label)
+        self.assertIsNotNone(window.channel_rules_format_combo)
+        self.assertIsNotNone(window.channel_rules_duplicates_checkbox)
+        self.assertIsNotNone(window.channel_rules_monetization_checkbox)
+        self.assertIsNotNone(window.channel_rules_subtitles_checkbox)
+        self.assertIsNotNone(window.channel_rules_scheduling_checkbox)
         registry = ChannelProfileRegistry(window.database.db_path)
         registry.register(
             "Smoke Test Channel",
