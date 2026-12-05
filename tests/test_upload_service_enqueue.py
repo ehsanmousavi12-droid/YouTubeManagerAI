@@ -54,10 +54,12 @@ class UploadServiceEnqueueTests(unittest.TestCase):
 
     def test_enqueue_uses_selected_registered_channel_without_default_account_lookup(self):
         registry = ChannelProfileRegistry(self.database.db_path)
+        token_path = self.root / "channel-two.json"
+        token_path.write_text('{"refresh_token":"test"}', encoding="utf-8")
         registry.register(
             "Channel Two",
             "UC-channel-two",
-            self.root / "channel-two.json",
+            token_path,
         )
         result = self.service.enqueue(
             video_file=str(self.video),
