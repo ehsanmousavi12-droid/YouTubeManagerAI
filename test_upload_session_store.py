@@ -29,6 +29,9 @@ def run_tests():
             title="Resumable Session Test"
         )
 
+        owner_id = "session-store-test-owner"
+        assert db.claim_queue_job(job_id, owner_id)
+
         print("PASS: Test job created.")
 
         fake_uri = (
@@ -38,14 +41,16 @@ def run_tests():
         store.save_session(
             job_id=job_id,
             session_uri=fake_uri,
-            file_path=TEST_VIDEO
+            file_path=TEST_VIDEO,
+            owner_id=owner_id
         )
 
         print("PASS: Session URI saved.")
 
         store.update_progress(
             job_id,
-            1024
+            1024,
+            owner_id=owner_id
         )
 
         print("PASS: Upload progress saved.")
@@ -67,7 +72,7 @@ def run_tests():
 
         print("PASS: Original video file verified.")
 
-        restarted_store.clear_session(job_id)
+        restarted_store.clear_session(job_id, owner_id=owner_id)
 
         session = restarted_store.get_session(job_id)
 
