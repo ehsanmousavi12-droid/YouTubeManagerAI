@@ -33,6 +33,14 @@ class FakeS3Client:
 
     def upload_file(self, *args, **kwargs):
         self.uploads.append((args, kwargs))
+        self.uploaded_metadata = kwargs.get("ExtraArgs", {}).get("Metadata", {})
+        self.uploaded_size = Path(args[0]).stat().st_size
+
+    def head_object(self, **kwargs):
+        return {
+            "ContentLength": getattr(self, "uploaded_size", 0),
+            "Metadata": getattr(self, "uploaded_metadata", {}),
+        }
 
     def download_file(self, bucket, key, destination):
         self.downloads.append((bucket, key, destination))
@@ -79,6 +87,30 @@ class S3StorageTests(unittest.TestCase):
         self.assertEqual(args[1], "media-bucket")
         self.assertEqual(args[2], key)
         self.assertEqual(kwargs["ExtraArgs"]["ContentType"], "video/mp4")
+
+    def test_upload_file_stores_sha256_metadata_and_verifies_remote_object(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "clip.mp4"
+            payload = b"video payload"
+            source.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            key = self.storage.upload_file(source, "channel-a/clip.mp4")
+            self.assertTrue(self.storage.verify_object(
+                key, expected_sha256=digest, expected_size=len(payload)
+            ))
+        args, kwargs = self.client.uploads[0]
+        self.assertEqual(kwargs["ExtraArgs"]["Metadata"]["sha256"], digest)
+
+    def test_remote_object_verification_rejects_wrong_checksum(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "clip.mp4"
+            source.write_bytes(b"video")
+            key = self.storage.upload_file(source, "clip.mp4")
+            with self.assertRaisesRegex(StorageOperationError, "SHA-256"):
+                self.storage.verify_object(
+                    key, expected_sha256="0" * 64, expected_size=5
+                )
 
     def test_download_file_writes_atomically(self):
         with tempfile.TemporaryDirectory() as temp:
