@@ -71,3 +71,8 @@ oauth_test.py
 oauth_refresh_test.py
 upload_test*.py
 upload_verify.py
+
+# Application data and exports
+data/
+exports/
+backups/
