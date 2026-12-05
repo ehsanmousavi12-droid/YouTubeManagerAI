@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/media-resolution-validation
+      - feature/multi-channel-workspaces
   pull_request:
     branches:
       - main
