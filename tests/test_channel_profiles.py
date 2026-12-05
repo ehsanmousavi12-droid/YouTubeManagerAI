@@ -37,6 +37,20 @@ class ChannelProfileRegistryTests(unittest.TestCase):
         self.assertEqual(self.registry.list_profiles(enabled_only=True), [])
         self.assertEqual(len(self.registry.list_profiles()), 1)
 
+
+    def test_update_token_file_preserves_profile_identity(self):
+        profile = self.registry.register(
+            "Channel One", "UC_example_001", "old-token.json"
+        )
+        updated = self.registry.update_token_file(
+            profile.profile_id,
+            "new-token.json",
+            display_name="Renamed Channel",
+        )
+        self.assertEqual(updated.profile_id, profile.profile_id)
+        self.assertEqual(updated.token_file, "new-token.json")
+        self.assertEqual(updated.display_name, "Renamed Channel")
+
     def test_remove_profile(self):
         profile = self.registry.register("First", "UC_first", "token.json")
         self.assertTrue(self.registry.remove(profile.profile_id))
