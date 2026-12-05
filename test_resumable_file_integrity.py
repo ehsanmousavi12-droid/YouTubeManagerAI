@@ -39,12 +39,15 @@ def run_test():
         )
 
         store = UploadSessionStore(database=database)
+        owner_id = "file-integrity-test-owner"
+        assert database.claim_queue_job(job_id, owner_id)
 
         # Save a resumable session for the original file.
         store.save_session(
             job_id=job_id,
             session_uri=SESSION_URI,
             file_path=VIDEO_FILE,
+            owner_id=owner_id
         )
 
         # The unchanged file must pass verification.
