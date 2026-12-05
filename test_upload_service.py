@@ -14,21 +14,34 @@ class FakeUploader:
             "name": "Test Channel"
         }
 
-    def upload_video(self, **kwargs):
+class FakeResumableUploader:
 
+    def __init__(self, should_fail=False):
+        self.should_fail = should_fail
+
+    def upload(
+        self,
+        job_id,
+        video_file,
+        title,
+        description="",
+        category_id="22",
+        privacy="private",
+        tags=None,
+        progress_callback=None,
+        owner_id=None
+    ):
         if self.should_fail:
             raise RuntimeError("Simulated YouTube upload failure")
 
-        callback = kwargs.get("progress_callback")
-
-        if callback:
-            callback(25)
-            callback(75)
+        if progress_callback:
+            progress_callback(25)
+            progress_callback(75)
 
         return {
             "video_id": "TEST_VIDEO_ID",
-            "title": kwargs["title"],
-            "privacy": kwargs["privacy"],
+            "title": title,
+            "privacy": privacy,
             "status": "uploaded"
         }
 
@@ -39,7 +52,8 @@ def test_success(database):
 
     service = UploadService(
         uploader=FakeUploader(),
-        database=database
+        database=database,
+        resumable_uploader=FakeResumableUploader()
     )
 
     progress_updates = []
@@ -67,7 +81,8 @@ def test_failure(database):
 
     service = UploadService(
         uploader=FakeUploader(should_fail=True),
-        database=database
+        database=database,
+        resumable_uploader=FakeResumableUploader(should_fail=True)
     )
 
     try:
