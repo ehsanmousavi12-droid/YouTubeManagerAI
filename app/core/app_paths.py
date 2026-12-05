@@ -73,6 +73,35 @@ def get_database_path() -> Path:
     return destination
 
 
+def get_ffmpeg_executable(tool_name: str) -> str | None:
+    if tool_name not in {"ffmpeg", "ffprobe"}:
+        raise ValueError("tool_name must be ffmpeg or ffprobe.")
+    executable = tool_name + (".exe" if os.name == "nt" else "")
+    override = os.environ.get("YOUTUBE_MANAGER_FFMPEG_DIR")
+    if override:
+        candidate = Path(override).expanduser() / executable
+        if candidate.is_file():
+            return str(candidate.resolve())
+
+    if getattr(sys, "frozen", False):
+        bundle_root = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        bundled = bundle_root / "ffmpeg" / executable
+        if bundled.is_file():
+            return str(bundled)
+
+    legacy_bin = (
+        LEGACY_DEVELOPMENT_DIR
+        / "ffmpeg"
+        / "ffmpeg-9.1-essentials_build"
+        / "bin"
+        / executable
+    )
+    if legacy_bin.is_file():
+        return str(legacy_bin.resolve())
+
+    return shutil.which(tool_name)
+
+
 def get_oauth_token_path() -> Path:
     destination = get_data_directory() / "oauth_token.json"
     legacy_token = LEGACY_DEVELOPMENT_DIR / "oauth_token.json"
