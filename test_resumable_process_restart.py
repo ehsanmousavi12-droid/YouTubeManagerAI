@@ -71,6 +71,9 @@ def run_test():
             title="Process Restart Recovery Test"
         )
 
+        owner_id = "process-restart-test-owner"
+        assert database1.claim_queue_job(job_id, owner_id)
+
         first_http = FakeHTTP(
             post_responses=[
                 FakeResponse(
