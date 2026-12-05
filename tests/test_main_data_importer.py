@@ -23,7 +23,8 @@ class MainDataImporterTests(unittest.TestCase):
                     status TEXT NOT NULL DEFAULT 'queued', result TEXT, error TEXT,
                     owner_id TEXT, lease_expires_at TEXT, resumable_session_uri TEXT,
                     upload_file_size INTEGER, uploaded_bytes INTEGER DEFAULT 0,
-                    file_signature TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                    file_signature TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    category_key TEXT NOT NULL DEFAULT 'uncategorized'
                 );
                 CREATE TABLE upload_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT,
@@ -31,7 +32,8 @@ class MainDataImporterTests(unittest.TestCase):
                     file_path TEXT NOT NULL, channel_id TEXT,
                     privacy TEXT NOT NULL DEFAULT 'private', status TEXT NOT NULL DEFAULT 'queued',
                     progress REAL DEFAULT 0, error TEXT, created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL, queue_job_id INTEGER
+                    updated_at TEXT NOT NULL, queue_job_id INTEGER,
+                    category_key TEXT NOT NULL DEFAULT 'uncategorized'
                 );
             """)
         self.importer = MainDataImporter(self.path)
@@ -44,14 +46,14 @@ class MainDataImporterTests(unittest.TestCase):
                 "description": "Desc", "file_path": "A.mp4", "channel_id": "chan",
                 "privacy": "private", "status": "completed", "progress": 100,
                 "error": None, "created_at": "2026-12-01", "updated_at": "2026-12-02",
-                "queue_job_id": 12, "owner_id": "SECRET",
+                "queue_job_id": 12, "category_key": "history", "owner_id": "SECRET",
             }],
             "queue_jobs": [{
                 "id": 12, "video_file": "A.mp4", "source_video_file": "A.mp4", "channel_id": "chan", "title": "Title A",
                 "description": "Desc", "category_id": "22", "privacy": "private",
                 "tags": ["test"], "status": "completed", "result": {"video_id": "vid-a"},
                 "error": None, "created_at": "2026-12-01", "updated_at": "2026-12-02",
-                "owner_id": "SECRET", "resumable_session_uri": "SECRET",
+                "category_key": "history", "owner_id": "SECRET", "resumable_session_uri": "SECRET",
             }],
         }
 
@@ -69,6 +71,14 @@ class MainDataImporterTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT channel_id FROM queue_jobs").fetchone()[0],
                 "chan",
+            )
+            self.assertEqual(
+                db.execute("SELECT category_key FROM queue_jobs").fetchone()[0],
+                "history",
+            )
+            self.assertEqual(
+                db.execute("SELECT category_key FROM upload_history").fetchone()[0],
+                "history",
             )
 
     def test_repeated_import_is_idempotent(self):
