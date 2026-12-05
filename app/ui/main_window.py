@@ -5,6 +5,7 @@ import json
 import csv
 import io
 import keyring
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QSettings
@@ -85,6 +86,10 @@ class UploadWorker(QThread):
         self.privacy = privacy
         self.tags = tags
         self.channel_id = channel_id
+        self.cancel_event = threading.Event()
+
+    def cancel(self):
+        self.cancel_event.set()
 
     def report_progress(self, progress):
         self.progress_changed.emit(float(progress))
@@ -102,6 +107,7 @@ class UploadWorker(QThread):
                 tags=self.tags,
                 progress_callback=self.report_progress,
                 channel_id=self.channel_id,
+                cancel_event=self.cancel_event,
             )
 
             self.upload_finished.emit(result)
@@ -117,6 +123,10 @@ class QueueProcessingWorker(QThread):
         super().__init__()
         self.database_path = database_path
         self.jobs = jobs
+        self.cancel_event = threading.Event()
+
+    def cancel(self):
+        self.cancel_event.set()
 
     def run(self):
         outcomes = []
@@ -126,10 +136,13 @@ class QueueProcessingWorker(QThread):
             queue = PersistentUploadQueue(
                 upload_service=service,
                 database=database,
+                cancel_event=self.cancel_event,
             )
             schedules = ScheduledPublicationRepository(self.database_path)
 
             for entry in self.jobs:
+                if self.cancel_event.is_set():
+                    break
                 job_id = int(entry["queue_job_id"])
                 try:
                     result = queue.process_job(job_id)
@@ -732,8 +745,12 @@ class YouTubeManagerWindow(QMainWindow):
         self.start_upload_button = QPushButton("Start YouTube Upload")
         self.start_upload_button.setObjectName("PrimaryButton")
         self.start_upload_button.clicked.connect(self.start_upload)
+        self.cancel_upload_button = QPushButton("Cancel Upload")
+        self.cancel_upload_button.setEnabled(False)
+        self.cancel_upload_button.clicked.connect(self.cancel_current_upload)
         upload_actions.addWidget(self.add_to_queue_button)
         upload_actions.addWidget(self.start_upload_button)
+        upload_actions.addWidget(self.cancel_upload_button)
         layout.addLayout(upload_actions)
 
         layout.addStretch()
@@ -822,6 +839,7 @@ class YouTubeManagerWindow(QMainWindow):
         ]
 
         self.start_upload_button.setEnabled(False)
+        self.cancel_upload_button.setEnabled(True)
         self.browse_button.setEnabled(False)
         self.upload_progress.setValue(0)
         self.upload_status_label.setText(
@@ -852,6 +870,15 @@ class YouTubeManagerWindow(QMainWindow):
         )
 
         self.upload_worker.start()
+
+    def cancel_current_upload(self):
+        if self.upload_worker is None:
+            return
+        self.upload_status_label.setText(
+            "Cancellation requested. Waiting for the current upload chunk to finish..."
+        )
+        self.cancel_upload_button.setEnabled(False)
+        self.upload_worker.cancel()
 
     def update_upload_progress(self, progress):
         value = max(0, min(100, int(progress)))
@@ -894,7 +921,11 @@ class YouTubeManagerWindow(QMainWindow):
         )
 
     def handle_upload_failure(self, error):
-        self.upload_status_label.setText("Upload failed.")
+        self.upload_status_label.setText(
+            "Upload cancelled safely; resumable session preserved."
+            if "cancelled by user" in error.lower()
+            else "Upload failed."
+        )
         self.refresh_history()
         self.refresh_dashboard()
 
@@ -906,6 +937,7 @@ class YouTubeManagerWindow(QMainWindow):
 
     def upload_worker_finished(self):
         self.start_upload_button.setEnabled(True)
+        self.cancel_upload_button.setEnabled(False)
         self.browse_button.setEnabled(True)
         self.upload_worker = None
 
@@ -993,6 +1025,11 @@ class YouTubeManagerWindow(QMainWindow):
         schedule_button.clicked.connect(self.schedule_selected_job)
         upload_now_button = QPushButton("Upload Selected Now")
         upload_now_button.clicked.connect(self.process_selected_queue_job)
+        self.cancel_queue_upload_button = QPushButton("Cancel Active Upload")
+        self.cancel_queue_upload_button.setEnabled(False)
+        self.cancel_queue_upload_button.clicked.connect(
+            self.cancel_queue_processing
+        )
         due_button = QPushButton("Process Due Schedules")
         due_button.setObjectName("PrimaryButton")
         due_button.clicked.connect(self.process_due_scheduled_jobs)
@@ -1003,6 +1040,7 @@ class YouTubeManagerWindow(QMainWindow):
         schedule_header.addWidget(schedule_title)
         schedule_header.addStretch()
         schedule_header.addWidget(upload_now_button)
+        schedule_header.addWidget(self.cancel_queue_upload_button)
         schedule_header.addWidget(schedule_button)
         schedule_header.addWidget(due_button)
         schedule_header.addWidget(cancel_schedule_button)
@@ -1188,6 +1226,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.start_queue_processing(jobs)
 
     def start_queue_processing(self, jobs):
+        self.cancel_queue_upload_button.setEnabled(True)
         self.queue_worker = QueueProcessingWorker(self.database.db_path, jobs)
         self.queue_worker.batch_finished.connect(self.handle_queue_batch_finished)
         self.queue_worker.finished.connect(self.queue_worker_finished)
@@ -1212,7 +1251,17 @@ class YouTubeManagerWindow(QMainWindow):
         else:
             QMessageBox.information(self, "Queue processing finished", summary)
 
+    def cancel_queue_processing(self):
+        if self.queue_worker is None:
+            return
+        self.cancel_queue_upload_button.setEnabled(False)
+        self.channel_profiles_status.setText(
+            "Queue cancellation requested. Waiting for the active upload chunk..."
+        )
+        self.queue_worker.cancel()
+
     def queue_worker_finished(self):
+        self.cancel_queue_upload_button.setEnabled(False)
         self.queue_worker = None
 
     def refresh_schedules(self):
