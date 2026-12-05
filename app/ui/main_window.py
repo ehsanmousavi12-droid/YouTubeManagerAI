@@ -1064,6 +1064,10 @@ class YouTubeManagerWindow(QMainWindow):
         )
         self.schedule_table.setMaximumHeight(190)
         layout.addWidget(self.schedule_table)
+        self.queue_status_label = QLabel("Queue idle.")
+        self.queue_status_label.setWordWrap(True)
+        self.queue_status_label.setStyleSheet("color: #aaaaaa;")
+        layout.addWidget(self.queue_status_label)
         return page
 
     def copy_table_to_clipboard(self, table, label):
@@ -1235,6 +1239,13 @@ class YouTubeManagerWindow(QMainWindow):
     def handle_queue_batch_finished(self, outcomes):
         self.refresh_queue()
         self.refresh_history()
+        if any(
+            "cancelled by user" in str(item.get("error", "")).lower()
+            for item in outcomes
+        ):
+            self.queue_status_label.setText(
+                "Upload cancelled safely; resumable session preserved."
+            )
         self.refresh_dashboard()
         self.refresh_schedules()
         succeeded = [item for item in outcomes if item["success"]]
@@ -1255,14 +1266,15 @@ class YouTubeManagerWindow(QMainWindow):
         if self.queue_worker is None:
             return
         self.cancel_queue_upload_button.setEnabled(False)
-        self.channel_profiles_status.setText(
-            "Queue cancellation requested. Waiting for the active upload chunk..."
+        self.queue_status_label.setText(
+            "Cancellation requested. Waiting for the active upload chunk..."
         )
         self.queue_worker.cancel()
 
     def queue_worker_finished(self):
         self.cancel_queue_upload_button.setEnabled(False)
         self.queue_worker = None
+        self.queue_status_label.setText("Queue processing finished.")
 
     def refresh_schedules(self):
         try:
