@@ -1,20 +1,60 @@
-name: Queue history consistency
+name: Application regression tests
 
 on:
   push:
     branches:
       - fix/queue-history-consistency
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  queue-history-test:
+  regression-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Run queue history regression test
-        run: python test_queue_history_consistency.py
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Compile application modules
+        run: python -m compileall -q app
+
+      - name: Run isolated regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_workspace="$RUNNER_TEMP/youtube-manager-ai-tests"
+          mkdir -p "$test_workspace"
+          cd "$test_workspace"
+
+          for test_file in "$GITHUB_WORKSPACE"/test_*.py; do
+            test_name="$(basename "$test_file")"
+
+            # This legacy script opens the hard-coded application database
+            # and expects manually seeded data. It is not safe for CI.
+            if [[ "$test_name" == "test_database.py" ]]; then
+              echo "SKIP $test_name (legacy production-path test)"
+              continue
+            fi
+
+            echo "::group::Running $test_name"
+            python "$test_file"
+            echo "::endgroup::"
+          done
