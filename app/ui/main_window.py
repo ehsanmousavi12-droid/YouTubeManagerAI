@@ -1466,14 +1466,17 @@ class YouTubeManagerWindow(QMainWindow):
         ]
         summary = (
             f"Completed: {len(succeeded)}\n"
-            f"Skipped (review required): {len(skipped)}\n"
+            f"Skipped (channel rules/review gate): {len(skipped)}\n"
             f"Cancelled: {len(cancelled)}\n"
             f"Failed: {len(failed)}"
         )
         if skipped:
             summary += (
-                "\n\nSome jobs remain scheduled and pending until their "
-                "monetization reviews are completed."
+                "\n\nSkipped jobs (their schedules remain pending):\n"
+                + "\n".join(
+                    f"Job {item['job_id']}: {item.get('error', 'Blocked by a rule.')}"
+                    for item in skipped
+                )
             )
         if cancelled:
             summary += (
