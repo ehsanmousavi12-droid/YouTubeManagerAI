@@ -54,6 +54,13 @@ class ScheduledPublicationRepositoryTests(unittest.TestCase):
         with self.assertRaises(ScheduledPublicationError):
             self.repo.set_status(record["schedule_id"], "upload_now")
 
+    def test_failed_schedule_is_terminal(self):
+        record = self.repo.schedule(1, datetime.now(timezone.utc), "UTC")
+        failed = self.repo.set_status(record["schedule_id"], "failed")
+        self.assertEqual(failed["status"], "failed")
+        with self.assertRaises(ScheduledPublicationError):
+            self.repo.set_status(record["schedule_id"], "dispatched")
+
     def test_invalid_job_id_and_timezone_rejected(self):
         with self.assertRaises(ScheduledPublicationError):
             self.repo.schedule(0, datetime.now(timezone.utc), "UTC")
