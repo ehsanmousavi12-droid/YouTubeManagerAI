@@ -10,6 +10,7 @@ from google.oauth2.credentials import Credentials
 from requests.exceptions import RequestException
 
 from app.database.upload_session_store import UploadSessionStore
+from app.core.upload_cancellation import check_upload_cancelled
 from app.core.app_paths import get_oauth_token_path
 
 
@@ -307,10 +308,7 @@ class ResumableYouTubeUploader:
 
     @staticmethod
     def _check_cancelled(cancel_event):
-        if cancel_event is not None and cancel_event.is_set():
-            raise InterruptedError(
-                "Upload cancelled by user; resumable session preserved."
-            )
+        check_upload_cancelled(cancel_event)
 
     def upload(
         self,
