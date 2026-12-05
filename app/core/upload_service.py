@@ -23,8 +23,10 @@ class UploadService:
             from app.core.youtube_uploader import YouTubeUploader
             uploader = YouTubeUploader()
         self.uploader = uploader
+        self.default_uploader = uploader
         self.database = database or Database()
         self.resumable_uploader = resumable_uploader
+        self.default_resumable_uploader = resumable_uploader
         self.preflight = preflight
         self.media_processor = media_processor
 
@@ -251,6 +253,8 @@ class UploadService:
             raise ValueError("Queue job not found.")
 
         selected_channel_id = queue_job.get("channel_id")
+        self.uploader = self.default_uploader
+        self.resumable_uploader = self.default_resumable_uploader
         if selected_channel_id:
             from app.core.channel_profiles import ChannelProfileRegistry
             profile = ChannelProfileRegistry(
