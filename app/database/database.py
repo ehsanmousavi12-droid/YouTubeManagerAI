@@ -1,6 +1,7 @@
 import os
 import json
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 
@@ -799,3 +800,101 @@ class Database:
             """, [message, now] + expired_ids)
 
             return len(expired_ids)
+
+    # ----------------------------------
+    # Database backup
+    # ----------------------------------
+
+    def backup_database(self, destination_path=None):
+        """
+        Create a consistent SQLite backup without modifying the live database.
+
+        The SQLite backup API includes committed WAL data. A temporary file is
+        verified before it is atomically moved to its final destination.
+        Existing backup files are never overwritten.
+        """
+        if not os.path.isfile(self.db_path):
+            raise FileNotFoundError(self.db_path)
+
+        if destination_path is None:
+            backup_directory = os.path.join(
+                os.path.dirname(self.db_path),
+                "backups"
+            )
+            os.makedirs(backup_directory, exist_ok=True)
+            timestamp = datetime.now(timezone.utc).strftime(
+                "%Y%m%d_%H%M%S_%f"
+            )
+            destination_path = os.path.join(
+                backup_directory,
+                f"youtube_manager_{timestamp}.sqlite3"
+            )
+        else:
+            destination_path = os.path.abspath(destination_path)
+            os.makedirs(
+                os.path.dirname(destination_path) or ".",
+                exist_ok=True
+            )
+
+        destination_path = os.path.abspath(destination_path)
+        source_real_path = os.path.normcase(os.path.realpath(self.db_path))
+        destination_real_path = os.path.normcase(
+            os.path.realpath(destination_path)
+        )
+
+        if destination_real_path == source_real_path:
+            raise ValueError(
+                "Backup destination cannot be the live database."
+            )
+
+        if os.path.exists(destination_path):
+            raise FileExistsError(destination_path)
+
+        backup_directory = os.path.dirname(destination_path)
+        descriptor, temporary_path = tempfile.mkstemp(
+            prefix=".youtube-manager-backup-",
+            suffix=".tmp",
+            dir=backup_directory
+        )
+        os.close(descriptor)
+
+        source_connection = None
+        backup_connection = None
+
+        try:
+            source_connection = sqlite3.connect(
+                self.db_path,
+                timeout=30
+            )
+            backup_connection = sqlite3.connect(
+                temporary_path,
+                timeout=30
+            )
+
+            source_connection.backup(backup_connection)
+            integrity = backup_connection.execute(
+                "PRAGMA integrity_check"
+            ).fetchone()
+
+            if not integrity or integrity[0] != "ok":
+                raise sqlite3.DatabaseError(
+                    "Backup integrity check failed."
+                )
+
+            backup_connection.commit()
+            backup_connection.close()
+            backup_connection = None
+            source_connection.close()
+            source_connection = None
+
+            os.replace(temporary_path, destination_path)
+            return destination_path
+
+        except Exception:
+            if backup_connection is not None:
+                backup_connection.close()
+            if source_connection is not None:
+                source_connection.close()
+            if os.path.exists(temporary_path):
+                os.remove(temporary_path)
+            raise
