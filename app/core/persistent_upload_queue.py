@@ -40,7 +40,7 @@ class PersistentUploadQueue:
         self.lock = threading.Lock()
         self.processing = False
         self.stop_heartbeat = threading.Event()
-        self.cancel_event = cancel_event or threading.Event()
+        self.cancel_event = cancel_event
 
     def add_to_queue(
         self,
@@ -99,7 +99,7 @@ class PersistentUploadQueue:
         heartbeat_thread.start()
 
         try:
-            if self.cancel_event.is_set():
+            if self.cancel_event is not None and self.cancel_event.is_set():
                 raise InterruptedError(
                     "Upload cancelled by user; resumable session preserved."
                 )
@@ -113,8 +113,9 @@ class PersistentUploadQueue:
                 "job_id": job["id"],
                 "owner_id": self.owner_id,
                 "progress_callback": progress_callback,
-                "cancel_event": self.cancel_event,
             }
+            if self.cancel_event is not None:
+                upload_arguments["cancel_event"] = self.cancel_event
             result = self.upload_service.upload(**upload_arguments)
 
             self.stop_heartbeat.set()
@@ -201,14 +202,14 @@ class PersistentUploadQueue:
         try:
             jobs = self.get_queue()
             for job in jobs:
-                if self.cancel_event.is_set():
+                if self.cancel_event is not None and self.cancel_event.is_set():
                     break
                 if job["status"] != "queued":
                     continue
                 try:
                     self._process_job(job)
                 except Exception:
-                    if self.cancel_event.is_set():
+                    if self.cancel_event is not None and self.cancel_event.is_set():
                         break
                     continue
         finally:
