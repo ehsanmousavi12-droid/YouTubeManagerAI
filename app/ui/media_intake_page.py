@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QComboBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
@@ -11,6 +11,27 @@ from PySide6.QtWidgets import (
 
 from app.core.channel_registry import ChannelRegistry
 from app.core.media_intake import MediaIntakeService
+from app.core.instagram_downloader import InstagramDownloader
+
+
+class InstagramDownloadWorker(QThread):
+    succeeded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, service, intake_id: int, url: str, output_dir: Path):
+        super().__init__()
+        self.service = service
+        self.intake_id = int(intake_id)
+        self.url = url
+        self.output_dir = output_dir
+
+    def run(self):
+        try:
+            downloaded_path = InstagramDownloader().download(self.url, self.output_dir)
+            item = self.service.mark_downloaded(self.intake_id, downloaded_path)
+            self.succeeded.emit(item)
+        except Exception as error:
+            self.failed.emit(str(error))
 
 
 class MediaIntakePage(QWidget):
@@ -22,6 +43,7 @@ class MediaIntakePage(QWidget):
         self.channels = ChannelRegistry(self.database_path)
         self.service = MediaIntakeService(self.database_path, self.channels)
         self.selected_file = ""
+        self.download_worker = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 25, 30, 25)
@@ -58,11 +80,15 @@ class MediaIntakePage(QWidget):
         self.import_file_button = QPushButton("Import Local Video")
         self.import_file_button.setObjectName("PrimaryButton")
         self.import_file_button.clicked.connect(self.import_file)
+        self.download_button = QPushButton("Download Selected Instagram")
+        self.download_button.setObjectName("PrimaryButton")
+        self.download_button.clicked.connect(self.download_selected)
         self.refresh_button = QPushButton("Refresh List")
         self.refresh_button.clicked.connect(self.refresh_items)
         actions.addWidget(self.register_url_button)
         actions.addWidget(self.browse_file_button)
         actions.addWidget(self.import_file_button)
+        actions.addWidget(self.download_button)
         actions.addWidget(self.refresh_button)
         layout.addLayout(actions)
 
@@ -153,6 +179,75 @@ class MediaIntakePage(QWidget):
             self.refresh_items()
         except Exception as error:
             QMessageBox.warning(self, "Could not import local media", str(error))
+
+    def download_selected(self):
+        if self.download_worker is not None:
+            QMessageBox.information(
+                self, "Download in progress",
+                "Wait for the current Instagram acquisition to finish.",
+            )
+            return
+        selected = self.table.selectionModel().selectedRows()
+        if not selected:
+            QMessageBox.information(
+                self, "Select an intake item",
+                "Select a registered Instagram URL row to download.",
+            )
+            return
+        row_index = selected[0].row()
+        id_cell = self.table.item(row_index, 0)
+        source_cell = self.table.item(row_index, 1)
+        reference_cell = self.table.item(row_index, 2)
+        if any(cell is None for cell in (id_cell, source_cell, reference_cell)):
+            return
+        if source_cell.text() != "instagram":
+            QMessageBox.information(
+                self, "Not an Instagram source",
+                "Only registered Instagram URL items can use this downloader.",
+            )
+            return
+        try:
+            intake_id = int(id_cell.text())
+            reference = reference_cell.text()
+            if "|" not in reference:
+                raise ValueError("This intake URL reference has an unsupported format.")
+            url = reference.split("|", 1)[1]
+            item = next(
+                record for record in self.service.list_items()
+                if record.intake_id == intake_id
+            )
+            channel = self.channels.get_channel(item.profile_id)
+            if channel is None or not channel.profile.enabled:
+                raise ValueError("The destination channel is missing or disabled.")
+            incoming_dir = Path(channel.workspace.workspace_dir).expanduser() / "incoming"
+            self.download_button.setEnabled(False)
+            self.status_label.setText(
+                f"Downloading Instagram intake #{intake_id} anonymously…"
+            )
+            self.download_worker = InstagramDownloadWorker(
+                self.service, intake_id, url, incoming_dir,
+            )
+            self.download_worker.succeeded.connect(self.handle_download_success)
+            self.download_worker.failed.connect(self.handle_download_failure)
+            self.download_worker.finished.connect(self.download_worker_finished)
+            self.download_worker.start()
+        except Exception as error:
+            QMessageBox.warning(self, "Could not start download", str(error))
+
+    def handle_download_success(self, item):
+        self.status_label.setText(
+            f"Download complete for intake #{item.intake_id}; status: {item.status}. "
+            f"Saved media: {item.media_path}"
+        )
+        self.refresh_items()
+
+    def handle_download_failure(self, error):
+        self.status_label.setText(f"Instagram acquisition failed: {error}")
+        QMessageBox.warning(self, "Instagram download failed", str(error))
+
+    def download_worker_finished(self):
+        self.download_button.setEnabled(True)
+        self.download_worker = None
 
     def refresh_items(self):
         self.refresh_channels()
