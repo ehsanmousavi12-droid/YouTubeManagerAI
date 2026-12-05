@@ -30,6 +30,10 @@ from app.database.database import Database
 from app.core.upload_history import UploadHistory
 from app.core.youtube_uploader import YouTubeUploader
 from app.core.paths import get_token_path
+from app.core.single_instance import (
+    acquire_single_instance,
+    connect_activation_handler,
+)
 from app.core.upload_service import UploadService
 from app.ui.queue_page import QueuePage
 
@@ -1412,9 +1416,24 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("YouTube Manager AI")
 
-    window = YouTubeManagerWindow()
-    window.show()
+    server_name = "YouTubeManagerAI.Desktop.SingleInstance"
+    instance_server, is_primary = acquire_single_instance(server_name)
+    if not is_primary:
+        return
 
+    window = YouTubeManagerWindow()
+
+    def activate_existing_window():
+        if window.isMinimized():
+            window.showNormal()
+        else:
+            window.show()
+        window.raise_()
+        window.activateWindow()
+
+    connect_activation_handler(instance_server, activate_existing_window)
+
+    window.show()
     sys.exit(app.exec())
 
 
