@@ -17,11 +17,12 @@ DATA_SCHEMA_VERSION = 1
 UPLOAD_FIELDS = (
     "id", "video_id", "title", "description", "file_path", "channel_id",
     "privacy", "status", "progress", "error", "created_at", "updated_at",
-    "queue_job_id",
+    "queue_job_id", "category_key",
 )
 QUEUE_FIELDS = (
     "id", "video_file", "source_video_file", "channel_id", "title", "description", "category_id", "privacy",
     "tags", "status", "result", "error", "created_at", "updated_at",
+    "category_key",
 )
 
 
