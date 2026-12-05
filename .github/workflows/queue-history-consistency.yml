@@ -47,13 +47,6 @@ jobs:
           for test_file in "$GITHUB_WORKSPACE"/test_*.py; do
             test_name="$(basename "$test_file")"
 
-            # This legacy script opens the hard-coded application database
-            # and expects manually seeded data. It is not safe for CI.
-            if [[ "$test_name" == "test_database.py" ]]; then
-              echo "SKIP $test_name (legacy production-path test)"
-              continue
-            fi
-
             echo "::group::Running $test_name"
             python "$test_file"
             echo "::endgroup::"
