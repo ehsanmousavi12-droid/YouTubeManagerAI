@@ -55,7 +55,7 @@ class YouTubeUploader:
                 os.remove(temporary_path)
             raise
 
-    def authorize_interactively(self, client_secret_file, port=0):
+    def authorize_interactively(self, client_secret_file, port=0, timeout=120):
         if not client_secret_file or not os.path.isfile(client_secret_file):
             raise FileNotFoundError(
                 "Select a valid Google OAuth desktop client JSON file."
@@ -80,7 +80,8 @@ class YouTubeUploader:
             ),
             success_message=(
                 "YouTube Manager AI is connected. You may close this tab."
-            )
+            ),
+            timeout=timeout
         )
 
         if not credentials.valid:
