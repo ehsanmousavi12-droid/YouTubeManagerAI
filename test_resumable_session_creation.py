@@ -33,11 +33,12 @@ class FakeSessionStore:
     def __init__(self):
         self.saved_sessions = []
 
-    def save_session(self, job_id, session_uri, file_path):
+    def save_session(self, job_id, session_uri, file_path, owner_id=None):
         self.saved_sessions.append({
             "job_id": job_id,
             "session_uri": session_uri,
-            "file_path": file_path
+            "file_path": file_path,
+            "owner_id": owner_id
         })
 
 
@@ -87,7 +88,8 @@ def main():
         session_uri = uploader._start_session(
             1,
             video_path,
-            metadata
+            metadata,
+            "session-creation-test-owner"
         )
 
         assert session_uri.endswith("/123")
@@ -148,7 +150,8 @@ def main():
             uploader._start_session(
                 2,
                 video_path,
-                metadata
+                metadata,
+                "session-failure-test-owner"
             )
 
         except ConnectionError:
