@@ -34,7 +34,10 @@ def test_token_path_is_resolved_when_uploader_is_created():
                     assert uploader.authenticate() is True
 
             assert uploader.token_file == str(expected_path)
-            load_credentials.assert_called_once_with(str(expected_path))
+            load_credentials.assert_called_once_with(
+                str(expected_path),
+                scopes=YouTubeUploader.SCOPES
+            )
 
 
 if __name__ == "__main__":
