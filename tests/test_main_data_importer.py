@@ -24,7 +24,14 @@ class MainDataImporterTests(unittest.TestCase):
                     owner_id TEXT, lease_expires_at TEXT, resumable_session_uri TEXT,
                     upload_file_size INTEGER, uploaded_bytes INTEGER DEFAULT 0,
                     file_signature TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                    category_key TEXT NOT NULL DEFAULT 'uncategorized'
+                    category_key TEXT NOT NULL DEFAULT 'uncategorized',
+                    monetization_risk_level TEXT NOT NULL DEFAULT 'unknown',
+                    monetization_risk_report TEXT NOT NULL DEFAULT '{}',
+                    monetization_inputs TEXT NOT NULL DEFAULT '{}',
+                    monetization_review_status TEXT NOT NULL DEFAULT 'pending',
+                    monetization_reviewed_at TEXT,
+                    monetization_approved_at TEXT,
+                    monetization_review_notes TEXT
                 );
                 CREATE TABLE upload_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT,
@@ -80,6 +87,34 @@ class MainDataImporterTests(unittest.TestCase):
                 db.execute("SELECT category_key FROM upload_history").fetchone()[0],
                 "history",
             )
+
+    def test_imported_manual_approval_is_reset_to_pending(self):
+        payload = dict(self.payload)
+        payload["queue_jobs"] = [dict(
+            self.payload["queue_jobs"][0],
+            monetization_risk_level="high",
+            monetization_risk_report={
+                "overall_level": "high",
+                "findings": [],
+                "disclaimer": "Heuristic only.",
+            },
+            monetization_inputs={"footage_source": "third_party"},
+            monetization_review_status="approved",
+            monetization_reviewed_at="2026-12-03T00:00:00+00:00",
+            monetization_approved_at="2026-12-03T00:01:00+00:00",
+            monetization_review_notes="Approved on source installation.",
+        )]
+        self.importer.import_payload(payload)
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("""
+                SELECT monetization_risk_level, monetization_review_status,
+                       monetization_approved_at, monetization_risk_report
+                FROM queue_jobs
+            """).fetchone()
+            self.assertEqual(row[0], "high")
+            self.assertEqual(row[1], "pending")
+            self.assertIsNone(row[2])
+            self.assertIn('"overall_level": "high"', row[3])
 
     def test_repeated_import_is_idempotent(self):
         self.importer.import_payload(self.payload)
