@@ -118,7 +118,15 @@ class UploadCancellationTests(unittest.TestCase):
                     resolution=SimpleNamespace(
                         requires_downscale=False,
                         message="720p accepted",
+                        source_width=1280,
+                        source_height=720,
                     ),
+                    media_info=SimpleNamespace(
+                        width=1280,
+                        height=720,
+                        is_shorts_candidate=False,
+                    ),
+                    duplicate_matches=(),
                 )
 
         class CancellingResumableUploader:
