@@ -61,6 +61,28 @@ class ScheduledPublicationRepositoryTests(unittest.TestCase):
         with self.assertRaises(ScheduledPublicationError):
             self.repo.set_status(record["schedule_id"], "dispatched")
 
+    def test_failed_schedule_can_be_rescheduled(self):
+        first = self.repo.schedule(1, datetime.now(timezone.utc), "UTC")
+        self.repo.set_status(first["schedule_id"], "failed")
+        second = self.repo.schedule(
+            1,
+            datetime.now(timezone.utc) + timedelta(hours=2),
+            "Europe/Berlin",
+        )
+        self.assertEqual(second["schedule_id"], first["schedule_id"])
+        self.assertEqual(second["status"], "pending")
+        self.assertEqual(second["timezone_name"], "Europe/Berlin")
+
+    def test_list_all_includes_failed_and_cancelled_schedules(self):
+        first = self.repo.schedule(1, datetime.now(timezone.utc), "UTC")
+        second = self.repo.schedule(2, datetime.now(timezone.utc), "UTC")
+        self.repo.set_status(first["schedule_id"], "failed")
+        self.repo.set_status(second["schedule_id"], "cancelled")
+        self.assertEqual(
+            {item["status"] for item in self.repo.list_all()},
+            {"failed", "cancelled"},
+        )
+
     def test_invalid_job_id_and_timezone_rejected(self):
         with self.assertRaises(ScheduledPublicationError):
             self.repo.schedule(0, datetime.now(timezone.utc), "UTC")
