@@ -225,84 +225,80 @@ class PersistentUploadQueue:
                     "Cannot retry while queue is running."
                 )
 
-        now = datetime.now(timezone.utc).isoformat()
-
-        with self.lock:
-            if self.processing:
-                raise RuntimeError(
-                    "Cannot retry while queue is running."
-                )
+            now = datetime.now(timezone.utc).isoformat()
 
             with self.database.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+                db.execute("BEGIN IMMEDIATE")
 
-            record = db.execute("""
-                SELECT *
-                FROM queue_jobs
-                WHERE id = ?
-            """, (job_id,)).fetchone()
+                record = db.execute("""
+                    SELECT *
+                    FROM queue_jobs
+                    WHERE id = ?
+                """, (job_id,)).fetchone()
 
-            if record is None:
-                raise ValueError("Queue job not found.")
+                if record is None:
+                    raise ValueError("Queue job not found.")
 
-            job = dict(record)
+                job = dict(record)
 
-            if job["status"] not in ("failed", "interrupted"):
-                raise ValueError(
-                    "Only failed or interrupted jobs can be retried."
+                if job["status"] not in ("failed", "interrupted"):
+                    raise ValueError(
+                        "Only failed or interrupted jobs can be retried."
+                    )
+
+                saved_result = None
+                if job.get("result"):
+                    try:
+                        saved_result = json.loads(job["result"])
+                    except (TypeError, json.JSONDecodeError):
+                        saved_result = None
+
+                has_completed_result = (
+                    isinstance(saved_result, dict)
+                    and bool(
+                        saved_result.get("id")
+                        or saved_result.get("video_id")
+                    )
+                )
+                has_resumable_session = bool(
+                    job.get("resumable_session_uri")
                 )
 
-            saved_result = None
-            if job.get("result"):
-                try:
-                    saved_result = json.loads(job["result"])
-                except (TypeError, json.JSONDecodeError):
-                    saved_result = None
+                if not (
+                    has_completed_result or has_resumable_session
+                ):
+                    raise RuntimeError(
+                        "This job cannot be retried safely because it has "
+                        "neither a saved resumable session nor a completed "
+                        "YouTube result. Reconcile the upload manually first "
+                        "to prevent duplicate uploads."
+                    )
 
-            has_completed_result = (
-                isinstance(saved_result, dict)
-                and bool(
-                    saved_result.get("id")
-                    or saved_result.get("video_id")
-                )
-            )
-            has_resumable_session = bool(
-                job.get("resumable_session_uri")
-            )
+                cursor = db.execute("""
+                    UPDATE queue_jobs
+                    SET status = 'queued',
+                        error = NULL,
+                        owner_id = NULL,
+                        lease_expires_at = NULL,
+                        updated_at = ?
+                    WHERE id = ?
+                    AND status IN ('failed', 'interrupted')
+                """, (now, job_id))
 
-            if not (has_completed_result or has_resumable_session):
-                raise RuntimeError(
-                    "This job cannot be retried safely because it has "
-                    "neither a saved resumable session nor a completed "
-                    "YouTube result. Reconcile the upload manually first "
-                    "to prevent duplicate uploads."
-                )
+                if cursor.rowcount != 1:
+                    raise RuntimeError(
+                        "Could not safely requeue the job because its "
+                        "status changed during recovery."
+                    )
 
-            cursor = db.execute("""
-                UPDATE queue_jobs
-                SET status = 'queued',
-                    error = NULL,
-                    owner_id = NULL,
-                    lease_expires_at = NULL,
-                    updated_at = ?
-                WHERE id = ?
-                AND status IN ('failed', 'interrupted')
-            """, (now, job_id))
-
-            if cursor.rowcount != 1:
-                raise RuntimeError(
-                    "Could not safely requeue the job because its "
-                    "status changed during recovery."
-                )
-
-            db.execute("""
-                UPDATE upload_history
-                SET status = 'queued',
-                    error = NULL,
-                    updated_at = ?
-                WHERE queue_job_id = ?
-                AND status IN ('failed', 'interrupted')
-            """, (now, job_id))
+                db.execute("""
+                    UPDATE upload_history
+                    SET status = 'queued',
+                        error = NULL,
+                        updated_at = ?
+                    WHERE queue_job_id = ?
+                    AND status IN ('failed', 'interrupted')
+                """, (now, job_id))
 
         return self.database.get_queue_job(job_id)
 
