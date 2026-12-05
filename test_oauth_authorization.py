@@ -39,6 +39,7 @@ def test_interactive_authorization_saves_credentials_safely():
             scopes=YouTubeUploader.SCOPES
         )
         flow.run_local_server.assert_called_once()
+        assert flow.run_local_server.call_args.kwargs["timeout"] == 120
         assert token_file.is_file()
         assert token_file.read_text(encoding="utf-8") == credentials.to_json()
         assert uploader.youtube is not None
