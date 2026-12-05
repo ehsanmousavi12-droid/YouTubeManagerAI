@@ -19,6 +19,9 @@ class DesktopUiSmokeTests(unittest.TestCase):
     
     @classmethod
     def tearDownClass(cls):
+        for widget in cls.application.topLevelWidgets():
+            widget.close()
+            widget.deleteLater()
         cls.application.processEvents()
         _TEST_DATA.cleanup()
 
@@ -28,6 +31,8 @@ class DesktopUiSmokeTests(unittest.TestCase):
         self.assertEqual(window.windowTitle(), "YouTube Manager AI")
         self.assertIsNotNone(window.database)
         window.close()
+        window.deleteLater()
+        self.application.processEvents()
 
 
 if __name__ == "__main__":
