@@ -1,5 +1,7 @@
 
 import logging
+import hashlib
+from pathlib import Path
 
 from app.database.database import Database
 
@@ -14,7 +16,8 @@ class UploadService:
         uploader=None,
         database=None,
         resumable_uploader=None,
-        preflight=None
+        preflight=None,
+        media_processor=None
     ):
         if uploader is None:
             from app.core.youtube_uploader import YouTubeUploader
@@ -23,6 +26,7 @@ class UploadService:
         self.database = database or Database()
         self.resumable_uploader = resumable_uploader
         self.preflight = preflight
+        self.media_processor = media_processor
 
     def enqueue(
         self,
@@ -79,6 +83,42 @@ class UploadService:
             report.resolution.message if report.resolution else "resolution accepted",
         )
         return report
+
+    def _prepare_media_for_upload(self, video_file, report, job_id, owner_id):
+        resolution = getattr(report, "resolution", None)
+        if not resolution or not resolution.requires_downscale:
+            return video_file
+
+        source = Path(video_file).expanduser().resolve()
+        source_stat = source.stat()
+        signature = hashlib.sha256(
+            f"{source}|{source_stat.st_size}|{source_stat.st_mtime_ns}".encode("utf-8")
+        ).hexdigest()
+        from app.core.app_paths import get_data_directory
+        output_directory = get_data_directory() / "processed"
+        output_directory.mkdir(parents=True, exist_ok=True)
+        output_path = output_directory / f"{signature}_1440p.mp4"
+
+        if self.media_processor is None:
+            from app.core.ffmpeg_processing import FFmpegProcessor
+            self.media_processor = FFmpegProcessor()
+
+        self.media_processor.process(
+            source,
+            output_path,
+            overwrite=output_path.exists(),
+        )
+        self.database.update_queue_job_media_path(
+            job_id,
+            owner_id,
+            str(output_path),
+        )
+        logger.info(
+            "Prepared normalized upload media for queue job %s: %s",
+            job_id,
+            output_path,
+        )
+        return str(output_path)
 
     def _get_resumable_uploader(self):
         if self.resumable_uploader is None:
@@ -248,7 +288,10 @@ class UploadService:
                 clear_error=True
             )
 
-            self._run_upload_preflight(video_file)
+            preflight_report = self._run_upload_preflight(video_file)
+            video_file = self._prepare_media_for_upload(
+                video_file, preflight_report, job_id, owner_id
+            )
 
             def report_progress(percentage):
                 self.database.update_upload(
