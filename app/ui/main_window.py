@@ -926,19 +926,28 @@ class YouTubeManagerWindow(QMainWindow):
         )
 
     def handle_upload_failure(self, error):
+        cancelled = "cancelled by user" in error.lower()
         self.upload_status_label.setText(
             "Upload cancelled safely; resumable session preserved."
-            if "cancelled by user" in error.lower()
+            if cancelled
             else "Upload failed."
         )
         self.refresh_history()
         self.refresh_dashboard()
 
-        QMessageBox.critical(
-            self,
-            "Upload Failed",
-            error,
-        )
+        if cancelled:
+            QMessageBox.information(
+                self,
+                "Upload cancelled",
+                "The upload was stopped safely. Its resumable session "
+                "has been preserved for recovery.",
+            )
+        else:
+            QMessageBox.critical(
+                self,
+                "Upload Failed",
+                error,
+            )
 
     def upload_worker_finished(self):
         self.start_upload_button.setEnabled(True)
@@ -1254,16 +1263,32 @@ class YouTubeManagerWindow(QMainWindow):
         self.refresh_dashboard()
         self.refresh_schedules()
         succeeded = [item for item in outcomes if item["success"]]
-        failed = [item for item in outcomes if not item["success"]]
+        cancelled = [
+            item for item in outcomes
+            if not item["success"]
+            and "cancelled by user" in str(item.get("error", "")).lower()
+        ]
+        failed = [
+            item for item in outcomes
+            if not item["success"] and item not in cancelled
+        ]
         summary = (
             f"Completed: {len(succeeded)}\n"
+            f"Cancelled: {len(cancelled)}\n"
             f"Failed: {len(failed)}"
         )
+        if cancelled:
+            summary += (
+                "\n\nCancelled uploads retain their resumable sessions "
+                "for recovery."
+            )
         if failed:
             summary += "\n\n" + "\n".join(
                 f"Job {item['job_id']}: {item['error']}" for item in failed
             )
             QMessageBox.warning(self, "Queue processing finished", summary)
+        elif cancelled:
+            QMessageBox.information(self, "Queue processing stopped", summary)
         else:
             QMessageBox.information(self, "Queue processing finished", summary)
 
