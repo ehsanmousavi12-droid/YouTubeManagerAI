@@ -52,7 +52,9 @@ class DatabaseMediaPathTests(unittest.TestCase):
         )
 
     def test_normalized_path_is_persisted_and_original_is_retained(self):
-        original = str(self.root / "original_4k.mp4")
+        original_path = self.root / "original_4k.mp4"
+        original_path.write_bytes(b"original-source")
+        original = str(original_path)
         processed = str(self.root / "processed_1440p.mp4")
         created = self.database.create_queue_job_with_history(
             video_file=original,
