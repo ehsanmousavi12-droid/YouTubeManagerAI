@@ -24,6 +24,36 @@ class UploadService:
         self.resumable_uploader = resumable_uploader
         self.preflight = preflight
 
+    def enqueue(
+        self,
+        video_file,
+        title,
+        description="",
+        category_id="22",
+        privacy="private",
+        tags=None,
+    ):
+        """Create a durable queue job and history record without uploading."""
+        import os
+
+        if not video_file or not os.path.isfile(video_file):
+            raise FileNotFoundError(video_file or "Video file is required.")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("Video title cannot be empty.")
+        if privacy not in ("private", "unlisted", "public"):
+            raise ValueError("Invalid privacy setting.")
+
+        channel = self.uploader.get_channel()
+        return self.database.create_queue_job_with_history(
+            video_file=video_file,
+            title=title.strip(),
+            description=description,
+            category_id=category_id,
+            privacy=privacy,
+            tags=tags,
+            channel_id=channel["id"],
+        )
+
     def _run_upload_preflight(self, video_file):
         """Validate media and compare it with previously completed uploads."""
         if self.preflight is None:
