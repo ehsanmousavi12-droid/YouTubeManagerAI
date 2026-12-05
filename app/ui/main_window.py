@@ -126,6 +126,14 @@ class QueueProcessingWorker(QThread):
                         "result": result,
                     })
                 except Exception as error:
+                    schedule_id = entry.get("schedule_id")
+                    if schedule_id is not None:
+                        try:
+                            schedules.set_status(schedule_id, "failed")
+                        except Exception as status_error:
+                            error.add_note(
+                                f"Could not mark schedule as failed: {status_error}"
+                            )
                     outcomes.append({
                         "job_id": job_id,
                         "success": False,
