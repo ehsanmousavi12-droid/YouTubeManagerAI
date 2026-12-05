@@ -40,6 +40,7 @@ class IntakeItem:
     media_path: str | None
     sha256: str | None
     error_message: str | None
+    duplicate_of_intake_id: int | None
     created_at: str
     updated_at: str
 
@@ -79,12 +80,17 @@ class MediaIntakeService:
                     media_path TEXT,
                     sha256 TEXT,
                     error_message TEXT,
+                    duplicate_of_intake_id INTEGER,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE(source_kind, source_reference)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(media_intake)").fetchall()}
+            if "duplicate_of_intake_id" not in columns:
+                db.execute("ALTER TABLE media_intake ADD COLUMN duplicate_of_intake_id INTEGER")
             db.execute("CREATE INDEX IF NOT EXISTS idx_media_intake_status ON media_intake(status)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_media_intake_profile_hash ON media_intake(profile_id, sha256) WHERE sha256 IS NOT NULL")
 
     @staticmethod
     def normalize_instagram_url(url: str) -> str:
@@ -166,16 +172,26 @@ class MediaIntakeService:
                 if existing["sha256"] == digest:
                     return self._to_item(existing)
                 raise ValueError("This intake reference already exists with different media.")
-            safe_stem = _SAFE_NAME.sub("_", source.stem).strip("._")[:80] or "media"
-            destination = intake_dir / f"{safe_stem}_{digest[:12]}{source.suffix.lower()}"
-            if not destination.exists():
-                shutil.copy2(source, destination)
+            duplicate = db.execute("""
+                SELECT intake_id FROM media_intake
+                WHERE profile_id=? AND sha256=? AND status='received'
+                ORDER BY intake_id LIMIT 1
+            """, (int(profile_id), digest)).fetchone()
+            destination = None
+            status = "duplicate" if duplicate else "received"
+            duplicate_of = int(duplicate["intake_id"]) if duplicate else None
+            if duplicate is None:
+                safe_stem = _SAFE_NAME.sub("_", source.stem).strip("._")[:80] or "media"
+                destination = intake_dir / f"{safe_stem}_{digest[:12]}{source.suffix.lower()}"
+                if not destination.exists():
+                    shutil.copy2(source, destination)
             db.execute("""
                 INSERT INTO media_intake (
                     source_kind, source_reference, profile_id, category_key,
-                    status, media_path, sha256, created_at, updated_at
-                ) VALUES ('local', ?, ?, ?, 'received', ?, ?, ?, ?)
-            """, (scoped_reference, int(profile_id), category, str(destination), digest, now, now))
+                    status, media_path, sha256, duplicate_of_intake_id, created_at, updated_at
+                ) VALUES ('local', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (scoped_reference, int(profile_id), category, status,
+                  str(destination) if destination else None, digest, duplicate_of, now, now))
             row = db.execute("""
                 SELECT * FROM media_intake WHERE source_kind='local' AND source_reference=? AND profile_id=?
             """, (scoped_reference, int(profile_id))).fetchone()
@@ -203,6 +219,20 @@ class MediaIntakeService:
             target_dir = workspace / "incoming"
             target_dir.mkdir(parents=True, exist_ok=True)
             digest = self._sha256_file(source)
+            duplicate = db.execute("""
+                SELECT intake_id FROM media_intake
+                WHERE profile_id=? AND sha256=? AND status='received' AND intake_id<>?
+                ORDER BY intake_id LIMIT 1
+            """, (int(row["profile_id"]), digest, int(intake_id))).fetchone()
+            if duplicate is not None:
+                now = datetime.now(timezone.utc).isoformat()
+                db.execute("""
+                    UPDATE media_intake SET status='duplicate', media_path=NULL, sha256=?,
+                        duplicate_of_intake_id=?, error_message=NULL, updated_at=?
+                    WHERE intake_id=?
+                """, (digest, int(duplicate["intake_id"]), now, int(intake_id)))
+                updated = db.execute("SELECT * FROM media_intake WHERE intake_id=?", (int(intake_id),)).fetchone()
+                return self._to_item(updated)
             stem = _SAFE_NAME.sub("_", source.stem).strip("._")[:80] or "media"
             destination = target_dir / f"{stem}_{digest[:12]}{source.suffix.lower()}"
             if not destination.exists():
@@ -210,7 +240,7 @@ class MediaIntakeService:
             now = datetime.now(timezone.utc).isoformat()
             db.execute("""
                 UPDATE media_intake SET status='received', media_path=?, sha256=?,
-                    error_message=NULL, updated_at=? WHERE intake_id=?
+                    duplicate_of_intake_id=NULL, error_message=NULL, updated_at=? WHERE intake_id=?
             """, (str(destination), digest, now, int(intake_id)))
             updated = db.execute("SELECT * FROM media_intake WHERE intake_id=?", (int(intake_id),)).fetchone()
             return self._to_item(updated)
@@ -275,6 +305,7 @@ class MediaIntakeService:
             media_path=row["media_path"],
             sha256=row["sha256"],
             error_message=row["error_message"],
+            duplicate_of_intake_id=(int(row["duplicate_of_intake_id"]) if row["duplicate_of_intake_id"] is not None else None),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
         )
