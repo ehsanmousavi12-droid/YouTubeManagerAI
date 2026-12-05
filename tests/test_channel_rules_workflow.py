@@ -23,8 +23,11 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
         self.registry.get_by_youtube_channel_id.return_value = SimpleNamespace(
             rules=self.rules
         )
+        self.database = Mock()
+        self.database.db_path = str(Path(self.tempdir.name) / "db.sqlite")
+        self.database.get_all_uploads.return_value = []
         self.service = UploadService(
-            database=SimpleNamespace(db_path=str(Path(self.tempdir.name) / "db.sqlite")),
+            database=self.database,
             rules_engine=RulesEngine(),
             channel_registry=self.registry,
         )
@@ -44,6 +47,7 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
                 accepted=True,
                 source_width=1080,
                 source_height=1920,
+                requires_downscale=False,
             ),
             duplicate_matches=(),
         )
@@ -51,7 +55,7 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
-    def test_channel_subtitle_requirement_blocks_upload_until_sidecar_exists(self):
+    def test_channel_subtitle_requirement_blocks_upload_until_valid_sidecar_exists(self):
         with self.assertRaisesRegex(ValueError, "requires subtitles"):
             self.service._enforce_channel_rules(
                 self.job, self.report, str(self.source)
@@ -78,6 +82,7 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
                 accepted=True,
                 source_width=1920,
                 source_height=1080,
+                requires_downscale=False,
             ),
             duplicate_matches=(),
         )
@@ -93,6 +98,25 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
             self.service._enforce_channel_rules(
                 self.job, landscape_report, str(self.source)
             )
+
+    def test_channel_duplicate_override_is_passed_to_preflight(self):
+        self.rules = ChannelRules(
+            category_key="breaking_news",
+            reject_duplicates=False,
+            require_subtitles=False,
+        )
+        self.registry.get_by_youtube_channel_id.return_value = SimpleNamespace(
+            rules=self.rules
+        )
+        self.service.preflight = Mock()
+        self.service.preflight.evaluate.return_value = SimpleNamespace(
+            accepted=True,
+            errors=(),
+        )
+        self.service._run_upload_preflight(str(self.source), queue_job=self.job)
+        self.assertFalse(
+            self.service.preflight.evaluate.call_args.kwargs["reject_duplicates"]
+        )
 
 
 class ChannelScheduleDispatchWorkflowTests(unittest.TestCase):
