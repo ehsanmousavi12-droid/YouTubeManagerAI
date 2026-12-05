@@ -37,11 +37,11 @@ class ResumableYouTubeUploader:
         if http_session is not None:
             self.http = http_session
         else:
-            if not os.path.isfile(token_file):
+            if not os.path.isfile(self.token_file):
                 raise FileNotFoundError("OAuth token not found.")
 
             self.credentials = Credentials.from_authorized_user_file(
-                token_file
+                self.token_file
             )
 
             if (
