@@ -1,0 +1,34 @@
+"""Windows/offscreen smoke test for the PySide6 desktop shell."""
+import os
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_TEST_DATA = tempfile.TemporaryDirectory()
+os.environ["YOUTUBE_MANAGER_DATA_DIR"] = _TEST_DATA.name
+
+from PySide6.QtWidgets import QApplication
+
+from app.ui.main_window import YouTubeManagerWindow
+
+
+class DesktopUiSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.application = QApplication.instance() or QApplication([])
+    
+    @classmethod
+    def tearDownClass(cls):
+        cls.application.processEvents()
+        _TEST_DATA.cleanup()
+
+    def test_main_window_builds_all_primary_pages(self):
+        window = YouTubeManagerWindow()
+        self.assertEqual(window.pages.count(), 5)
+        self.assertEqual(window.windowTitle(), "YouTube Manager AI")
+        self.assertIsNotNone(window.database)
+        window.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
