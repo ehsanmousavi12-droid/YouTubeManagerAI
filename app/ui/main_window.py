@@ -3129,6 +3129,21 @@ class YouTubeManagerWindow(QMainWindow):
             )
 
 
+    def closeEvent(self, event):
+        intake_page = getattr(self, "media_intake_page", None)
+        worker = getattr(intake_page, "download_worker", None)
+        if worker is not None and worker.isRunning():
+            QMessageBox.information(
+                self,
+                "Instagram download in progress",
+                "The active Instagram download is not cancellable yet. "
+                "Wait for it to finish before closing the application.",
+            )
+            event.ignore()
+            return
+        event.accept()
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("YouTube Manager AI")
