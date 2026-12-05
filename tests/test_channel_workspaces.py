@@ -46,6 +46,20 @@ class ChannelWorkspaceRegistryTests(unittest.TestCase):
             workspace,
         )
 
+    def test_ensure_workspace_creates_and_persists_local_directory(self):
+        self.workspace_registry.ensure_workspace(self.profile.profile_id)
+        workspace_directory = (
+            Path(self.tempdir.name) / "channels" / "funny-animals"
+        )
+
+        workspace = self.workspace_registry.ensure_workspace(
+            self.profile.profile_id,
+            workspace_dir=workspace_directory,
+        )
+
+        self.assertEqual(workspace.workspace_dir, str(workspace_directory))
+        self.assertTrue(workspace_directory.is_dir())
+
     def test_update_workspace_assigns_category_and_cloud_storage(self):
         workspace = self.workspace_registry.update_workspace(
             self.profile.profile_id,
