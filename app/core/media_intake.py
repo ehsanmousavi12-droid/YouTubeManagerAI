@@ -39,6 +39,7 @@ class IntakeItem:
     status: str
     media_path: str | None
     sha256: str | None
+    error_message: str | None
     created_at: str
     updated_at: str
 
@@ -214,6 +215,38 @@ class MediaIntakeService:
             updated = db.execute("SELECT * FROM media_intake WHERE intake_id=?", (int(intake_id),)).fetchone()
             return self._to_item(updated)
 
+    def mark_download_failed(self, intake_id: int, error_message: str) -> IntakeItem:
+        """Persist a recoverable acquisition failure without losing its provenance."""
+        message = str(error_message or "Unknown download error.").strip()
+        if not message:
+            message = "Unknown download error."
+        message = message[:2000]
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM media_intake WHERE intake_id=?",
+                (int(intake_id),),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Intake item not found.")
+            if row["source_kind"] != "instagram":
+                raise ValueError("Only Instagram intake items can record download failures.")
+            if row["status"] == "received" and row["media_path"]:
+                raise ValueError("Received media cannot be marked as a failed download.")
+            db.execute(
+                """
+                UPDATE media_intake
+                SET status='download_failed', error_message=?, updated_at=?
+                WHERE intake_id=?
+                """,
+                (message, now, int(intake_id)),
+            )
+            updated = db.execute(
+                "SELECT * FROM media_intake WHERE intake_id=?",
+                (int(intake_id),),
+            ).fetchone()
+            return self._to_item(updated)
+
     def list_items(self, *, status: str | None = None) -> list[IntakeItem]:
         with self._connect() as db:
             if status:
@@ -241,6 +274,7 @@ class MediaIntakeService:
             status=str(row["status"]),
             media_path=row["media_path"],
             sha256=row["sha256"],
+            error_message=row["error_message"],
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
         )
