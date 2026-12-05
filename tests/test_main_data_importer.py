@@ -17,7 +17,7 @@ class MainDataImporterTests(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE queue_jobs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    video_file TEXT NOT NULL, source_video_file TEXT, title TEXT NOT NULL,
+                    video_file TEXT NOT NULL, source_video_file TEXT, channel_id TEXT, title TEXT NOT NULL,
                     description TEXT DEFAULT '', category_id TEXT DEFAULT '22',
                     privacy TEXT NOT NULL DEFAULT 'private', tags TEXT DEFAULT '[]',
                     status TEXT NOT NULL DEFAULT 'queued', result TEXT, error TEXT,
