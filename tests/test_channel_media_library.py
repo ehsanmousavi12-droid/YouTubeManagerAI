@@ -235,7 +235,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
 
     def test_failed_sync_is_persisted_and_can_be_retried(self):
         source = self.make_source()
-        item = self.library.add_media(1, source, sync_eligible=True)
+        item = self.make_reviewed_item(source)
         job = self.library.enqueue_sync(
             item.item_id,
             provider_key="backblaze_b2",
@@ -253,7 +253,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
 
     def test_sync_rejects_modified_library_file(self):
         source = self.make_source()
-        item = self.library.add_media(1, source, sync_eligible=True)
+        item = self.make_reviewed_item(source)
         job = self.library.enqueue_sync(
             item.item_id,
             provider_key="oracle_cloud",
@@ -269,7 +269,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
 
     def test_sync_rejects_remote_integrity_failure(self):
         source = self.make_source()
-        item = self.library.add_media(1, source, sync_eligible=True)
+        item = self.make_reviewed_item(source)
         job = self.library.enqueue_sync(
             item.item_id,
             provider_key="google_cloud",
