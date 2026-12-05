@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+from unittest.mock import patch
 
 from app.database.database import Database
 
@@ -56,6 +57,45 @@ def test_database_backup_is_consistent_and_non_destructive():
         assert os.path.basename(os.path.dirname(automatic_backup)) == "backups"
 
 
+
+def test_database_backup_never_overwrites_a_racing_destination():
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        live_path = os.path.join(temporary_directory, "live.db")
+        database = Database(db_path=live_path)
+        database.create_queue_job(
+            video_file="sample.mp4",
+            title="No-overwrite race test"
+        )
+
+        destination = os.path.join(
+            temporary_directory,
+            "backup-that-appears-during-write.sqlite3"
+        )
+        real_link = os.link
+
+        def create_competing_file_then_link(source, target):
+            with open(target, "wb") as competing_file:
+                competing_file.write(b"existing backup must survive")
+            return real_link(source, target)
+
+        with patch(
+            "app.database.database.os.link",
+            side_effect=create_competing_file_then_link
+        ):
+            try:
+                database.backup_database(destination)
+            except FileExistsError:
+                pass
+            else:
+                raise AssertionError(
+                    "A backup created concurrently was overwritten."
+                )
+
+        with open(destination, "rb") as competing_file:
+            assert competing_file.read() == b"existing backup must survive"
+
+
 if __name__ == "__main__":
     test_database_backup_is_consistent_and_non_destructive()
-    print("PASS: SQLite backup is consistent, non-destructive, and no-overwrite.")
+    test_database_backup_never_overwrites_a_racing_destination()
+    print("PASS: SQLite backup is consistent, non-destructive, and race-safe.")
