@@ -1,7 +1,9 @@
 
 import os
 import json
+import hashlib
 import sqlite3
+from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 
@@ -113,7 +115,8 @@ class Database:
                 "monetization_review_status": "TEXT NOT NULL DEFAULT 'pending'",
                 "monetization_reviewed_at": "TEXT",
                 "monetization_approved_at": "TEXT",
-                "monetization_review_notes": "TEXT"
+                "monetization_review_notes": "TEXT",
+                "monetization_review_file_signature": "TEXT"
             }
 
             for column, definition in migrations.items():
@@ -488,6 +491,61 @@ class Database:
 
             return jobs
 
+    @staticmethod
+    def _monetization_file_signature(file_path):
+        """Fingerprint the reviewed source path, size, and modification time."""
+        source = Path(file_path).expanduser().resolve()
+        stat = source.stat()
+        value = f"{source}|{stat.st_size}|{stat.st_mtime_ns}"
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    def ensure_monetization_review_current(self, job_id):
+        """Invalidate a prior review if the source file changed or disappeared."""
+        with self.connect() as db:
+            row = db.execute("""
+                SELECT video_file, source_video_file,
+                       monetization_review_status,
+                       monetization_review_file_signature
+                FROM queue_jobs
+                WHERE id = ?
+            """, (int(job_id),)).fetchone()
+        if row is None:
+            return False
+        if row["monetization_review_status"] not in {"cleared", "approved"}:
+            return False
+
+        source_path = row["source_video_file"] or row["video_file"]
+        try:
+            current_signature = self._monetization_file_signature(source_path)
+        except OSError:
+            current_signature = None
+
+        if (
+            current_signature
+            and row["monetization_review_file_signature"]
+            and current_signature == row["monetization_review_file_signature"]
+        ):
+            return True
+
+        now = datetime.now(timezone.utc).isoformat()
+        with self.connect() as db:
+            db.execute("""
+                UPDATE queue_jobs
+                SET monetization_risk_level = 'unknown',
+                    monetization_risk_report = '{}',
+                    monetization_review_status = 'pending',
+                    monetization_reviewed_at = NULL,
+                    monetization_approved_at = NULL,
+                    monetization_review_file_signature = NULL,
+                    monetization_review_notes =
+                        'Source file changed or became unavailable after review; re-review required.',
+                    updated_at = ?
+                WHERE id = ?
+                  AND status = 'queued'
+                  AND monetization_review_status IN ('cleared', 'approved')
+            """, (now, int(job_id)))
+        return False
+
     def save_monetization_review(
         self,
         job_id,
@@ -520,13 +578,24 @@ class Database:
         from app.core.monetization_risk_checker import MonetizationRiskChecker
         with self.connect() as db:
             job_record = db.execute(
-                "SELECT title, description, status FROM queue_jobs WHERE id = ?",
+                """
+                SELECT title, description, status, video_file, source_video_file
+                FROM queue_jobs WHERE id = ?
+                """,
                 (int(job_id),),
             ).fetchone()
         if job_record is None or job_record["status"] != "queued":
             raise ValueError(
                 "Queue job not found, active, or no longer available for review."
             )
+
+        source_path = job_record["source_video_file"] or job_record["video_file"]
+        try:
+            file_signature = self._monetization_file_signature(source_path)
+        except OSError as error:
+            raise ValueError(
+                "The source video must exist and be accessible during monetization review."
+            ) from error
 
         expected = MonetizationRiskChecker().evaluate(
             title=job_record["title"],
@@ -571,6 +640,7 @@ class Database:
                     monetization_reviewed_at = ?,
                     monetization_approved_at = ?,
                     monetization_review_notes = ?,
+                    monetization_review_file_signature = ?,
                     updated_at = ?
                 WHERE id = ?
                   AND status = 'queued'
@@ -583,6 +653,7 @@ class Database:
                 now,
                 approved_at,
                 str(notes or "").strip() or None,
+                file_signature,
                 now,
                 int(job_id),
             ))
@@ -811,6 +882,9 @@ class Database:
         owner_id,
         lease_seconds=120
     ):
+        if not self.ensure_monetization_review_current(job_id):
+            return False
+
         now = datetime.now(timezone.utc)
         now_text = now.isoformat()
         expires = (
