@@ -58,6 +58,10 @@ class UploadService:
             ).get_by_channel_id(selected_channel_id)
             if profile is None or not profile.enabled:
                 raise ValueError("Selected YouTube channel is not connected or enabled.")
+            if not Path(profile.token_file).is_file():
+                raise FileNotFoundError(
+                    f"OAuth token file for channel {selected_channel_id} is missing."
+                )
         else:
             channel = self.uploader.get_channel()
             selected_channel_id = channel["id"]
