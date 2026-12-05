@@ -2,6 +2,7 @@
 import sys
 import os
 import json
+import keyring
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtWidgets import (
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QSpinBox,
     QDialogButtonBox,
+    QInputDialog,
 )
 
 from app.database.database import Database
@@ -42,6 +44,7 @@ from app.core.main_data_importer import MainDataImporter
 from app.core.schedule_planner import SchedulePlanner
 from app.core.scheduled_publication_repository import ScheduledPublicationRepository
 from app.core.persistent_upload_queue import PersistentUploadQueue
+from app.core.github_data_sync import GitHubDataSyncClient
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -1276,8 +1279,138 @@ class YouTubeManagerWindow(QMainWindow):
         data_layout.addWidget(import_button)
 
         layout.addWidget(data_card)
+
+        github_card = QFrame()
+        github_card.setObjectName("SettingsCard")
+        github_layout = QVBoxLayout(github_card)
+        github_layout.setContentsMargins(22, 22, 22, 22)
+        github_layout.setSpacing(12)
+
+        github_title = QLabel("Private GitHub Data Sync")
+        github_title.setStyleSheet("font-size: 16pt; font-weight: bold;")
+        github_layout.addWidget(github_title)
+
+        github_description = QLabel(
+            "Store the sanitized main-data export in a private GitHub repository. "
+            "The application refuses to sync with public repositories. "
+            "Your GitHub token is stored in the Windows credential store."
+        )
+        github_description.setWordWrap(True)
+        github_description.setStyleSheet("color: #999999;")
+        github_layout.addWidget(github_description)
+
+        self.github_repo_input = QLineEdit(
+            "ehsanmousavi12-droid/YouTubeManagerAI"
+        )
+        self.github_repo_input.setPlaceholderText("owner/repository")
+        github_layout.addWidget(self.github_repo_input)
+
+        github_actions = QHBoxLayout()
+        github_token_button = QPushButton("Save GitHub Token")
+        github_token_button.clicked.connect(self.save_github_token)
+        github_export_button = QPushButton("Export to GitHub")
+        github_export_button.setObjectName("PrimaryButton")
+        github_export_button.clicked.connect(self.export_to_github)
+        github_import_button = QPushButton("Import from GitHub")
+        github_import_button.clicked.connect(self.import_from_github)
+        github_actions.addWidget(github_token_button)
+        github_actions.addWidget(github_export_button)
+        github_actions.addWidget(github_import_button)
+        github_layout.addLayout(github_actions)
+
+        self.github_status_label = QLabel("GitHub sync: Not configured")
+        self.github_status_label.setWordWrap(True)
+        self.github_status_label.setStyleSheet("color: #aaaaaa;")
+        github_layout.addWidget(self.github_status_label)
+
+        layout.addWidget(github_card)
         layout.addStretch()
         return page
+
+    def _github_sync_client(self):
+        token = keyring.get_password("YouTubeManagerAI", "github_personal_access_token")
+        if not token:
+            raise RuntimeError("Save a GitHub token before using data sync.")
+        repository = self.github_repo_input.text().strip()
+        return GitHubDataSyncClient(token, repository)
+
+    def save_github_token(self):
+        token, accepted = QInputDialog.getText(
+            self,
+            "GitHub Access Token",
+            "Enter a fine-grained GitHub token with Contents read/write access "
+            "to the private data repository:",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted or not token.strip():
+            return
+        try:
+            keyring.set_password(
+                "YouTubeManagerAI",
+                "github_personal_access_token",
+                token.strip(),
+            )
+            self.github_status_label.setText(
+                "GitHub sync: Token saved in the operating-system credential store."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not save GitHub token",
+                f"Credential storage failed:\n{error}",
+            )
+
+    def export_to_github(self):
+        try:
+            client = self._github_sync_client()
+            uploads = self.database.get_all_uploads(limit=1000000)
+            queue_jobs = self.database.get_all_queue_jobs(limit=1000000)
+            result = client.export_records(uploads, queue_jobs)
+            self.github_status_label.setText(
+                f"GitHub sync: Exported {len(uploads)} upload records and "
+                f"{len(queue_jobs)} queue jobs to {result['path']}."
+            )
+            QMessageBox.information(
+                self,
+                "GitHub export completed",
+                "Main application data was exported to the verified private repository.",
+            )
+        except Exception as error:
+            self.github_status_label.setText(f"GitHub sync: {error}")
+            QMessageBox.critical(self, "GitHub export failed", str(error))
+
+    def import_from_github(self):
+        confirmation = QMessageBox.question(
+            self,
+            "Confirm GitHub import",
+            "Import and merge the sanitized main-data file from the private "
+            "GitHub repository into this local database? Existing records "
+            "will be preserved and matching records skipped.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            client = self._github_sync_client()
+            result = client.import_into_database(self.database.db_path)
+            self.refresh_dashboard()
+            self.refresh_history()
+            self.refresh_queue()
+            self.refresh_schedules()
+            self.github_status_label.setText(
+                "GitHub sync: Import completed. "
+                f"Queue added: {result['queue_jobs_inserted']}; "
+                f"uploads added: {result['upload_history_inserted']}."
+            )
+            QMessageBox.information(
+                self,
+                "GitHub import completed",
+                "Main application data was merged successfully.",
+            )
+        except Exception as error:
+            self.github_status_label.setText(f"GitHub sync: {error}")
+            QMessageBox.critical(self, "GitHub import failed", str(error))
 
     def create_database_backup(self):
         try:
