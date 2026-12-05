@@ -414,25 +414,11 @@ class QueuePage(QWidget):
                 elif status == "interrupted":
                     interrupted_count += 1
 
-                history = (
-                    self.database.get_upload_for_queue_job(
-                        job_id
-                    )
-                )
-
-                progress = (
-                    history["progress"]
-                    if history else 0
-                )
-
-                error = (
-                    job.get("error")
-                    or (
-                        history.get("error")
-                        if history else ""
-                    )
-                    or ""
-                )
+                # get_all_queue_jobs already joins upload history and
+                # returns the authoritative derived progress. Avoid an
+                # additional database query for every visible queue row.
+                progress = job.get("progress", 0) or 0
+                error = job.get("error") or ""
 
                 values = [
                     str(job_id),
