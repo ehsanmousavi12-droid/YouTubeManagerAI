@@ -601,7 +601,8 @@ class Database:
             if job_record is None:
                 raise RuntimeError(
                     "Could not complete queue job: "
-                    "job is missing or ownership was lost."
+                    "job is missing or this worker no longer owns "
+                    "the queue job."
                 )
 
             job = dict(job_record)
