@@ -159,6 +159,41 @@ class ChannelProfileRegistry:
             assert profile is not None
             return profile
 
+    def update_token_file(
+        self,
+        profile_id: int,
+        token_file: str | Path,
+        display_name: str | None = None,
+    ) -> ChannelProfile:
+        token_path = str(Path(token_file).expanduser())
+        if not token_path.strip():
+            raise ValueError("OAuth token file path cannot be empty.")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as db:
+            if display_name is None:
+                cursor = db.execute("""
+                    UPDATE channel_profiles
+                    SET token_file = ?, updated_at = ?
+                    WHERE profile_id = ?
+                """, (token_path, now, profile_id))
+            else:
+                name = display_name.strip()
+                if not name:
+                    raise ValueError("Channel display name cannot be empty.")
+                cursor = db.execute("""
+                    UPDATE channel_profiles
+                    SET token_file = ?, display_name = ?, updated_at = ?
+                    WHERE profile_id = ?
+                """, (token_path, name, now, profile_id))
+            if cursor.rowcount != 1:
+                raise ValueError("Channel profile not found.")
+            row = db.execute("""
+                SELECT * FROM channel_profiles WHERE profile_id = ?
+            """, (profile_id,)).fetchone()
+            profile = self._to_profile(row)
+            assert profile is not None
+            return profile
+
     def remove(self, profile_id: int) -> bool:
         with self._connect() as db:
             cursor = db.execute("""
