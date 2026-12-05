@@ -249,10 +249,13 @@ class ResumableYouTubeUploader:
             "offset": self._get_server_offset(response)
         }
 
-    def _query_session_with_retries(self, session_uri, file_size):
+    def _query_session_with_retries(
+        self, session_uri, file_size, cancel_event=None
+    ):
         retry_count = 0
 
         while True:
+            self._check_cancelled(cancel_event)
             try:
                 return self._query_session(
                     session_uri,
@@ -264,6 +267,7 @@ class ResumableYouTubeUploader:
                 ConnectionError,
                 OSError
             ) as error:
+                self._check_cancelled(cancel_event)
                 retry_count += 1
 
                 if retry_count > self.MAX_RETRIES:
@@ -284,6 +288,7 @@ class ResumableYouTubeUploader:
                 )
 
                 time.sleep(delay)
+                self._check_cancelled(cancel_event)
 
     @staticmethod
     def _get_server_offset(response):
@@ -399,7 +404,8 @@ class ResumableYouTubeUploader:
         self._check_cancelled(cancel_event)
         status = self._query_session_with_retries(
             session_uri,
-            file_size
+            file_size,
+            cancel_event=cancel_event,
         )
         self._check_cancelled(cancel_event)
 
@@ -558,7 +564,8 @@ class ResumableYouTubeUploader:
 
                     status = self._query_session_with_retries(
                         session_uri,
-                        file_size
+                        file_size,
+                        cancel_event=cancel_event,
                     )
 
                     self._check_cancelled(cancel_event)
