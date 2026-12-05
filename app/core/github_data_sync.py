@@ -108,7 +108,7 @@ class GitHubDataSyncClient:
             compressed = base64.b64decode(encoded, validate=True)
             raw = gzip.decompress(compressed)
             payload = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        except (OSError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise GitHubSyncError("The GitHub data file is not valid UTF-8 JSON.") from error
         try:
             return validate_import_payload(payload)
