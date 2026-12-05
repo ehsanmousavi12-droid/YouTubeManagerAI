@@ -1020,7 +1020,7 @@ class YouTubeManagerWindow(QMainWindow):
     def refresh_schedules(self):
         try:
             repository = ScheduledPublicationRepository(self.database.db_path)
-            schedules = repository.list_pending()
+            schedules = repository.list_all()
             self.schedule_table.setRowCount(len(schedules))
             for row_index, schedule in enumerate(schedules):
                 values = [
