@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import json
 import math
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from app.core.app_paths import get_ffmpeg_executable
 
 
 MIN_SHORT_EDGE = 480
@@ -84,7 +85,7 @@ class MediaProbeError(RuntimeError):
 
 class MediaValidator:
     def __init__(self, ffprobe_path: str | None = None) -> None:
-        configured = ffprobe_path or shutil.which("ffprobe")
+        configured = ffprobe_path or get_ffmpeg_executable("ffprobe")
         if not configured:
             raise FileNotFoundError(
                 "FFprobe was not found. Configure its executable path or add "
