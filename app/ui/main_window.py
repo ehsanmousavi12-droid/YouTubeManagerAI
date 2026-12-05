@@ -28,6 +28,7 @@ from app.database.database import Database
 from app.core.upload_history import UploadHistory
 from app.core.youtube_uploader import YouTubeUploader
 from app.core.upload_service import UploadService
+from app.ui.queue_page import QueuePage
 
 
 class UploadWorker(QThread):
@@ -333,9 +334,13 @@ class YouTubeManagerWindow(QMainWindow):
         sidebar_layout.addWidget(version_label)
 
         self.pages = QStackedWidget()
+
         self.pages.addWidget(self.create_dashboard_page())
         self.pages.addWidget(self.create_upload_page())
-        self.pages.addWidget(self.create_placeholder_page("Queue"))
+
+        self.queue_page = QueuePage(database=self.database)
+        self.pages.addWidget(self.queue_page)
+
         self.pages.addWidget(self.create_history_page())
         self.pages.addWidget(self.create_settings_page())
 
@@ -698,25 +703,6 @@ class YouTubeManagerWindow(QMainWindow):
         self.start_upload_button.setEnabled(True)
         self.browse_button.setEnabled(True)
         self.upload_worker = None
-
-    def create_placeholder_page(self, page_name):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(30, 25, 30, 25)
-
-        title = QLabel(page_name)
-        title.setObjectName("PageTitle")
-
-        message = QLabel(
-            f"The {page_name} page will be implemented in a later step."
-        )
-        message.setStyleSheet("color: #999999;")
-
-        layout.addWidget(title)
-        layout.addWidget(message)
-        layout.addStretch()
-
-        return page
 
     def create_history_page(self):
         page = QWidget()
