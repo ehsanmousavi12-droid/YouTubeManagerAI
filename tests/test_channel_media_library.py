@@ -107,13 +107,13 @@ class ChannelMediaLibraryTests(unittest.TestCase):
     def test_add_media_copies_and_verifies_content(self):
         source = self.make_source()
         item = self.library.add_media(
-            1, source, channel_id="UC_animals", sync_eligible=True
+            1, source, channel_id="UC_animals"
         )
         stored = Path(item.library_path)
         self.assertTrue(stored.is_file())
         self.assertEqual(stored.read_bytes(), source.read_bytes())
         self.assertEqual(item.sha256, hashlib.sha256(source.read_bytes()).hexdigest())
-        self.assertTrue(item.sync_eligible)
+        self.assertFalse(item.sync_eligible)
         self.assertEqual(stored.parent.name, "videos")
 
     def test_same_content_is_deduplicated_within_channel(self):
@@ -218,7 +218,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
 
     def test_sync_job_uploads_and_marks_verified_success(self):
         source = self.make_source()
-        item = self.library.add_media(1, source, sync_eligible=True)
+        item = self.make_reviewed_item(source)
         job = self.library.enqueue_sync(
             item.item_id,
             provider_key="cloudflare_r2",
