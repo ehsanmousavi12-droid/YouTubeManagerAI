@@ -856,9 +856,9 @@ class YouTubeManagerWindow(QMainWindow):
         layout.addWidget(description)
 
         self.queue_table = QTableWidget()
-        self.queue_table.setColumnCount(6)
+        self.queue_table.setColumnCount(7)
         self.queue_table.setHorizontalHeaderLabels([
-            "Job ID", "Video Title", "Status", "Source File", "Updated", "Error",
+            "Job ID", "Video Title", "Status", "Channel ID", "Source File", "Updated", "Error",
         ])
         self.queue_table.setAlternatingRowColors(True)
         self.queue_table.setEditTriggers(
@@ -871,8 +871,8 @@ class YouTubeManagerWindow(QMainWindow):
         header = self.queue_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.queue_table)
 
         schedule_header = QHBoxLayout()
@@ -924,6 +924,7 @@ class YouTubeManagerWindow(QMainWindow):
                     str(job.get("id", "")),
                     str(job.get("title", "")),
                     str(job.get("status", "")),
+                    str(job.get("channel_id") or "Default"),
                     str(job.get("video_file", "")),
                     str(job.get("updated_at", "")),
                     str(job.get("error") or ""),
