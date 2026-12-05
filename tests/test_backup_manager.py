@@ -1,5 +1,6 @@
 """Tests for SQLite backup and restore safety."""
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,9 +13,13 @@ class SQLiteBackupManagerTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.root = Path(self.tempdir.name)
         self.database_path = self.root / "app.sqlite3"
-        with sqlite3.connect(self.database_path) as db:
+        db = sqlite3.connect(self.database_path)
+        try:
             db.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT)")
             db.execute("INSERT INTO sample(value) VALUES ('persisted')")
+            db.commit()
+        finally:
+            db.close()
         self.manager = SQLiteBackupManager(
             self.database_path,
             self.root / "backups",
@@ -27,7 +32,7 @@ class SQLiteBackupManagerTests(unittest.TestCase):
         backup = self.manager.create_backup("unit test")
         self.assertTrue(backup.is_file())
         self.assertTrue(self.manager.verify_backup(backup))
-        with sqlite3.connect(backup) as db:
+        with closing(sqlite3.connect(backup)) as db:
             self.assertEqual(db.execute("SELECT value FROM sample").fetchone()[0], "persisted")
 
     def test_list_backups_returns_created_snapshot(self):
@@ -50,7 +55,7 @@ class SQLiteBackupManagerTests(unittest.TestCase):
         restored = self.root / "restored.sqlite3"
         self.manager.restore_to_new_file(backup, restored)
         self.assertTrue(self.manager.verify_backup(restored))
-        with sqlite3.connect(restored) as db:
+        with closing(sqlite3.connect(restored)) as db:
             self.assertEqual(db.execute("SELECT value FROM sample").fetchone()[0], "persisted")
 
     def test_restore_refuses_to_overwrite(self):
