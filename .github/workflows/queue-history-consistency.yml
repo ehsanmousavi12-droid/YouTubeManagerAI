@@ -89,6 +89,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python test_app_paths.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python test_frozen_paths.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python test_resumable_token_path.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python test_youtube_uploader_token_path.py
