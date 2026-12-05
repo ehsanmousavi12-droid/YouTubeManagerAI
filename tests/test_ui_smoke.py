@@ -37,6 +37,8 @@ class DesktopUiSmokeTests(unittest.TestCase):
         self.assertEqual(window.windowTitle(), "YouTube Manager AI")
         self.assertIsNotNone(window.database)
         self.assertIsNotNone(window.queue_table)
+        self.assertEqual(window.queue_table.columnCount(), 10)
+        self.assertIsNotNone(window.review_monetization_button)
         self.assertIsNotNone(window.schedule_table)
         self.assertIsNotNone(window.github_repo_input)
         self.assertIsNotNone(window.github_status_label)
