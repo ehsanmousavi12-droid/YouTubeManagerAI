@@ -54,6 +54,57 @@ class UploadPreflightIntegrationTests(unittest.TestCase):
             error="Upload preflight rejected this video: Rejected: source is below 480p minimum."
         )
 
+
+    def test_4k_source_is_normalized_before_resumable_upload(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source_4k.mp4"
+            source.write_bytes(b"source")
+            self.preflight.evaluate.return_value = SimpleNamespace(
+                accepted=True,
+                errors=(),
+                resolution=SimpleNamespace(
+                    requires_downscale=True,
+                    message="Downscale required",
+                ),
+            )
+
+            def fake_process(input_path, output_path, overwrite=False):
+                Path(output_path).write_bytes(b"normalized")
+                return None
+
+            processor = Mock()
+            processor.process.side_effect = fake_process
+            service = UploadService(
+                uploader=self.uploader,
+                database=self.database,
+                resumable_uploader=self.resumable,
+                preflight=self.preflight,
+                media_processor=processor,
+            )
+
+            with patch.dict(os.environ, {"YOUTUBE_MANAGER_DATA_DIR": temp}):
+                service.upload(
+                    video_file=str(source),
+                    title="4K video",
+                    job_id=7,
+                    owner_id="worker-1",
+                )
+
+            uploaded_path = self.resumable.upload.call_args.kwargs["video_file"]
+            self.assertNotEqual(uploaded_path, str(source))
+            self.assertTrue(Path(uploaded_path).is_file())
+            processor.process.assert_called_once()
+            self.database.update_queue_job_media_path.assert_called_once_with(
+                7,
+                "worker-1",
+                uploaded_path,
+            )
+
     def test_preflight_compares_only_completed_history(self):
         self.preflight.evaluate.return_value = SimpleNamespace(
             accepted=False,
