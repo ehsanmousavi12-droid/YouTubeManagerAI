@@ -39,6 +39,17 @@ class ScheduledPublicationRepository:
 
     def _initialize(self):
         with self._connect() as db:
+            existing = db.execute("""
+                SELECT sql FROM sqlite_master
+                WHERE type = 'table' AND name = 'scheduled_publications'
+            """).fetchone()
+            if existing and "'failed'" not in (existing["sql"] or ""):
+                db.execute("DROP INDEX IF EXISTS idx_scheduled_publications_due")
+                db.execute(
+                    "ALTER TABLE scheduled_publications "
+                    "RENAME TO scheduled_publications_legacy"
+                )
+
             db.execute("""
                 CREATE TABLE IF NOT EXISTS scheduled_publications (
                     schedule_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,6 +62,23 @@ class ScheduledPublicationRepository:
                     updated_at TEXT NOT NULL
                 )
             """)
+
+            legacy = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'scheduled_publications_legacy'
+            """).fetchone()
+            if legacy:
+                db.execute("""
+                    INSERT INTO scheduled_publications (
+                        schedule_id, queue_job_id, publish_at_utc,
+                        timezone_name, status, created_at, updated_at
+                    )
+                    SELECT schedule_id, queue_job_id, publish_at_utc,
+                           timezone_name, status, created_at, updated_at
+                    FROM scheduled_publications_legacy
+                """)
+                db.execute("DROP TABLE scheduled_publications_legacy")
+
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_scheduled_publications_due
                 ON scheduled_publications(status, publish_at_utc)
