@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 
 from app.core import paths
+from app.database.database import Database
 
 
 def main():
@@ -21,6 +22,8 @@ def main():
             assert token_path == Path(temp_dir) / "oauth_token.json"
             assert database_path.parent.is_dir()
             assert data_dir.is_dir()
+            database = Database()
+            assert Path(database.db_path) == database_path
 
         os.environ.pop("YOUTUBE_MANAGER_AI_DATA_DIR", None)
         source_database = Path(paths.get_database_path())
@@ -39,6 +42,7 @@ def main():
             os.environ["YOUTUBE_MANAGER_AI_DATA_DIR"] = original
 
     print("PASS: Override paths resolve into an isolated writable data directory.")
+    print("PASS: Database instances honor runtime data-directory overrides.")
     print("PASS: Source-checkout paths preserve the existing database and token locations.")
 
 
