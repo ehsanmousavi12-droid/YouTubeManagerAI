@@ -750,8 +750,15 @@ class YouTubeManagerWindow(QMainWindow):
         refresh_button = QPushButton("Refresh")
         refresh_button.clicked.connect(self.refresh_history)
 
+        self.copy_history_button = QPushButton("Copy Selected")
+        self.copy_history_button.setObjectName("PrimaryButton")
+        self.copy_history_button.clicked.connect(
+            self.copy_selected_history
+        )
+
         header_layout.addWidget(title)
         header_layout.addStretch()
+        header_layout.addWidget(self.copy_history_button)
         header_layout.addWidget(refresh_button)
         layout.addLayout(header_layout)
 
@@ -1158,6 +1165,74 @@ class YouTubeManagerWindow(QMainWindow):
             self.database_status.setStyleSheet(
                 "background-color: #4a2020; padding: 15px; "
                 "border-radius: 5px; color: #ffaaaa;"
+            )
+
+    def copy_selected_history(self):
+        row = self.history_table.currentRow()
+
+        if row < 0:
+            QMessageBox.warning(
+                self,
+                "No History Record Selected",
+                "Select a history record before copying its details."
+            )
+            return
+
+        id_item = self.history_table.item(row, 0)
+        if id_item is None:
+            return
+
+        try:
+            upload_id = int(id_item.text())
+            upload = self.upload_history.get_upload(upload_id)
+            queue_job = None
+
+            queue_job_id = upload.get("queue_job_id")
+            if queue_job_id:
+                queue_job = self.database.get_queue_job(queue_job_id)
+
+            video_id = upload.get("video_id") or ""
+            details = [
+                f"Upload History ID: {upload.get('id', '')}",
+                f"Title: {upload.get('title') or ''}",
+                f"Description: {upload.get('description') or ''}",
+                f"Video File: {upload.get('file_path') or ''}",
+                f"Channel ID: {upload.get('channel_id') or ''}",
+                f"Privacy: {upload.get('privacy') or ''}",
+                f"Status: {upload.get('status') or ''}",
+                f"Progress: {upload.get('progress') if upload.get('progress') is not None else ''}",
+                f"YouTube Video ID: {video_id}",
+                (
+                    "YouTube URL: "
+                    f"https://www.youtube.com/watch?v={video_id}"
+                    if video_id else "YouTube URL: "
+                ),
+                f"Error: {upload.get('error') or ''}",
+                f"Created At: {upload.get('created_at') or ''}",
+                f"Updated At: {upload.get('updated_at') or ''}",
+                f"Queue Job ID: {queue_job_id or ''}",
+            ]
+
+            if queue_job is not None:
+                tags = queue_job.get("tags") or []
+                details.extend([
+                    f"Category ID: {queue_job.get('category_id') or ''}",
+                    f"Tags: {', '.join(str(tag) for tag in tags)}",
+                ])
+
+            QApplication.clipboard().setText("\n".join(details))
+            QMessageBox.information(
+                self,
+                "Upload Details Copied",
+                "All available details for the selected history record "
+                "have been copied to the clipboard."
+            )
+
+        except Exception as error:
+            QMessageBox.warning(
+                self,
+                "Could Not Copy Upload Details",
+                str(error)
             )
 
     def refresh_history(self):
