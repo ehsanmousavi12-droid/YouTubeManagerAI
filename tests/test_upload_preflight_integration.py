@@ -79,6 +79,7 @@ class UploadPreflightIntegrationTests(unittest.TestCase):
 
             processor = Mock()
             processor.process.side_effect = fake_process
+            self.resumable.upload.return_value = {"id": "video-id"}
             service = UploadService(
                 uploader=self.uploader,
                 database=self.database,
