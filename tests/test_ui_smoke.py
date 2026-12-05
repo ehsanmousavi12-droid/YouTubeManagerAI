@@ -39,6 +39,8 @@ class DesktopUiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(window.schedule_table)
         self.assertIsNotNone(window.github_repo_input)
         self.assertIsNotNone(window.github_status_label)
+        self.assertIsNotNone(window.channel_combo)
+        self.assertIsNotNone(window.channel_profiles_table)
         window.close()
         window.deleteLater()
         self.application.processEvents()
