@@ -53,12 +53,15 @@ def run_test():
         )
 
         store = UploadSessionStore(database=database)
+        owner_id = "uploader-integrity-test-owner"
+        assert database.claim_queue_job(job_id, owner_id)
 
         # Save a resumable session for the original file.
         store.save_session(
             job_id=job_id,
             session_uri=SESSION_URI,
             file_path=VIDEO_FILE,
+            owner_id=owner_id
         )
 
         assert store.verify_file(job_id) is True
@@ -86,6 +89,7 @@ def run_test():
                 video_file=VIDEO_FILE,
                 title="Uploader Integrity Test",
                 privacy="private",
+                owner_id=owner_id
             )
 
         except RuntimeError as error:
