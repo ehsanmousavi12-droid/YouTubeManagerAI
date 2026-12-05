@@ -13,7 +13,8 @@ class PersistentUploadQueue:
         upload_service=None,
         database=None,
         lease_seconds=120,
-        heartbeat_interval=30
+        heartbeat_interval=30,
+        cancel_event=None
     ):
         if lease_seconds < 3:
             raise ValueError("Lease duration must be at least 3 seconds.")
@@ -39,6 +40,7 @@ class PersistentUploadQueue:
         self.lock = threading.Lock()
         self.processing = False
         self.stop_heartbeat = threading.Event()
+        self.cancel_event = cancel_event or threading.Event()
 
     def add_to_queue(
         self,
@@ -97,17 +99,23 @@ class PersistentUploadQueue:
         heartbeat_thread.start()
 
         try:
-            result = self.upload_service.upload(
-                video_file=job["video_file"],
-                title=job["title"],
-                description=job["description"],
-                category_id=job["category_id"],
-                privacy=job["privacy"],
-                tags=job["tags"],
-                job_id=job["id"],
-                owner_id=self.owner_id,
-                progress_callback=progress_callback
-            )
+            if self.cancel_event.is_set():
+                raise InterruptedError(
+                    "Upload cancelled by user; resumable session preserved."
+                )
+            upload_arguments = {
+                "video_file": job["video_file"],
+                "title": job["title"],
+                "description": job["description"],
+                "category_id": job["category_id"],
+                "privacy": job["privacy"],
+                "tags": job["tags"],
+                "job_id": job["id"],
+                "owner_id": self.owner_id,
+                "progress_callback": progress_callback,
+                "cancel_event": self.cancel_event,
+            }
+            result = self.upload_service.upload(**upload_arguments)
 
             self.stop_heartbeat.set()
             heartbeat_thread.join()
@@ -125,59 +133,59 @@ class PersistentUploadQueue:
             heartbeat_thread.join()
 
             try:
-                self.database.fail_queue_job(
-                    job_id=job["id"],
-                    owner_id=self.owner_id,
-                    error=str(error)
-                )
-
+                if isinstance(error, InterruptedError):
+                    self.database.interrupt_queue_job(
+                        job_id=job["id"],
+                        owner_id=self.owner_id,
+                        reason=str(error),
+                    )
+                else:
+                    self.database.fail_queue_job(
+                        job_id=job["id"],
+                        owner_id=self.owner_id,
+                        error=str(error)
+                    )
             except Exception as failure_update_error:
                 error.add_note(
-                    "The queue failure status could not be updated: "
+                    "The queue status could not be updated: "
                     f"{failure_update_error}"
                 )
-
             raise
 
         finally:
             self.stop_heartbeat.set()
-
             if heartbeat_thread.is_alive():
                 heartbeat_thread.join()
 
-    def process_job(self, job_id, progress_callback=None):
+    def process_job(self, job_id, progress_callback=None, cancel_event=None):
         with self.lock:
             if self.processing:
                 raise RuntimeError(
                     "The upload queue is already running."
                 )
-
             self.processing = True
+
+        if cancel_event is not None:
+            self.cancel_event = cancel_event
 
         try:
             job = self.database.get_queue_job(job_id)
-
             if job is None:
                 raise ValueError("Queue job not found.")
-
             if job["status"] != "queued":
                 raise ValueError(
                     "Only queued jobs can be processed directly."
                 )
-
             result = self._process_job(
                 job,
                 progress_callback=progress_callback
             )
-
             if result is None:
                 raise RuntimeError(
                     "Could not claim the queue job. "
                     "Another manager may own it."
                 )
-
             return result
-
         finally:
             with self.lock:
                 self.processing = False
@@ -188,21 +196,21 @@ class PersistentUploadQueue:
                 raise RuntimeError(
                     "The upload queue is already running."
                 )
-
             self.processing = True
 
         try:
             jobs = self.get_queue()
-
             for job in jobs:
+                if self.cancel_event.is_set():
+                    break
                 if job["status"] != "queued":
                     continue
-
                 try:
                     self._process_job(job)
                 except Exception:
+                    if self.cancel_event.is_set():
+                        break
                     continue
-
         finally:
             with self.lock:
                 self.processing = False
