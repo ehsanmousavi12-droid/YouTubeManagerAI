@@ -5,11 +5,9 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 
+from app.core.app_paths import get_database_path
 
-BASE_DIR = r"G:\YouTubeManagerAI\development"
-DB_DIR = os.path.join(BASE_DIR, "app", "database")
-DB_PATH = os.path.join(DB_DIR, "youtube_manager.db")
-
+DB_PATH = str(get_database_path())
 
 class Database:
 
