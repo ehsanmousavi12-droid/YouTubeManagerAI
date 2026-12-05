@@ -92,11 +92,17 @@ class QueuePage(QWidget):
             self.process_selected_job
         )
 
+        self.retry_button = QPushButton("Retry Selected")
+        self.retry_button.clicked.connect(
+            self.retry_selected_job
+        )
+
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.refresh_queue)
 
         controls.addWidget(self.add_button)
         controls.addWidget(self.process_button)
+        controls.addWidget(self.retry_button)
         controls.addWidget(self.refresh_button)
         controls.addStretch()
 
@@ -227,6 +233,76 @@ class QueuePage(QWidget):
             return int(item.text())
         except ValueError:
             return None
+
+    def retry_selected_job(self):
+        if self.worker is not None:
+            QMessageBox.warning(
+                self,
+                "Upload Running",
+                "Wait until the current upload finishes before retrying."
+            )
+            return
+
+        job_id = self.get_selected_job_id()
+        if job_id is None:
+            QMessageBox.warning(
+                self,
+                "No Job Selected",
+                "Select a failed or interrupted job first."
+            )
+            return
+
+        job = self.database.get_queue_job(job_id)
+        if job is None:
+            QMessageBox.warning(
+                self,
+                "Job Not Found",
+                "This queue job no longer exists."
+            )
+            self.refresh_queue()
+            return
+
+        if job["status"] not in ("failed", "interrupted"):
+            QMessageBox.warning(
+                self,
+                "Job Cannot Be Retried",
+                "Only failed or interrupted jobs can be retried."
+            )
+            return
+
+        confirmation = QMessageBox.question(
+            self,
+            "Confirm Safe Retry",
+            (
+                "Attempt to resume this upload?\n\n"
+                f"Title: {job['title']}\n"
+                f"Job ID: {job_id}\n\n"
+                "The application will retry only if a saved resumable "
+                "session or a previously completed YouTube result exists. "
+                "It will not start a new upload when that could create "
+                "a duplicate."
+            ),
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            queue = PersistentUploadQueue(database=self.database)
+            queue.retry_failed_job(job_id)
+            self.status_label.setText(
+                f"Job {job_id} safely returned to the queue."
+            )
+            self.refresh_queue()
+        except Exception as error:
+            QMessageBox.warning(
+                self,
+                "Safe Retry Not Available",
+                str(error)
+            )
 
     def process_selected_job(self):
         if self.worker is not None:
