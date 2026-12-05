@@ -7,6 +7,7 @@ explicit operation and never overwrites the active database automatically.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -35,8 +36,8 @@ class SQLiteBackupManager:
         )
 
         try:
-            with sqlite3.connect(str(self.database_path), timeout=30) as source:
-                with sqlite3.connect(str(destination), timeout=30) as target:
+            with closing(sqlite3.connect(str(self.database_path), timeout=30)) as source:
+                with closing(sqlite3.connect(str(destination), timeout=30)) as target:
                     source.backup(target)
             self.verify_backup(destination)
         except Exception as error:
@@ -51,7 +52,7 @@ class SQLiteBackupManager:
         if not path.is_file() or path.stat().st_size == 0:
             raise BackupError(f"Backup file is missing or empty: {path}")
         try:
-            with sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True) as db:
+            with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as db:
                 result = db.execute("PRAGMA integrity_check").fetchone()
                 if not result or result[0] != "ok":
                     raise BackupError(f"SQLite integrity check failed: {result}")
@@ -88,8 +89,8 @@ class SQLiteBackupManager:
             raise FileExistsError(str(destination))
         destination.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True) as backup:
-                with sqlite3.connect(str(destination)) as restored:
+            with closing(sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)) as backup:
+                with closing(sqlite3.connect(str(destination))) as restored:
                     backup.backup(restored)
             SQLiteBackupManager.verify_backup(destination)
         except Exception as error:
