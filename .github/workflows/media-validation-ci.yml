@@ -1,4 +1,4 @@
-name: Media Validation and Processing CI
+name: Media Validation, Processing, and Channel Registry CI
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
       - main
 
 jobs:
-  media-pipeline:
+  core-foundation:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,7 +18,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Compile media modules and tests
-        run: python -m compileall -q app/core/media_validation.py app/core/ffmpeg_processing.py tests/test_media_validation.py tests/test_ffmpeg_processing.py
-      - name: Run media pipeline unit tests
-        run: python -m unittest tests.test_media_validation tests.test_ffmpeg_processing -v
+      - name: Compile core modules and tests
+        run: python -m compileall -q app/core/media_validation.py app/core/ffmpeg_processing.py app/core/channel_profiles.py tests/test_media_validation.py tests/test_ffmpeg_processing.py tests/test_channel_profiles.py
+      - name: Run core foundation unit tests
+        run: python -m unittest tests.test_media_validation tests.test_ffmpeg_processing tests.test_channel_profiles -v
