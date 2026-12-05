@@ -84,7 +84,7 @@ Local JSON import/export and private-repository GitHub import/export are impleme
 - Cloud AI consent enforcement is a foundation only; no cloud AI feature currently consumes it.
 - Channel selection is available for individual uploads and queue records. Each channel's category and workspace path are configurable, but channel-specific media-library automation is still part of the development roadmap.
 - Full end-to-end testing against the user's Windows machine, installed FFmpeg build, Google OAuth environment, and actual YouTube channels is still required before release.
-- Monetization-risk results are heuristic and cannot guarantee eligibility or approval.
+- The monetization checker currently produces an informational offline heuristic only. The planned manual-approval gate for high or unknown risk is not yet enforced in the upload pipeline; do not treat a low-risk report as a guarantee of monetization eligibility.
 
 ## Security
 
