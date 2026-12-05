@@ -59,12 +59,25 @@ class MainDataImporter:
                     "video_file", "source_video_file", "channel_id", "title", "description", "category_id",
                     "privacy", "tags", "status", "result", "error",
                     "created_at", "updated_at", "category_key",
+                    "monetization_risk_level", "monetization_risk_report",
+                    "monetization_inputs", "monetization_review_status",
+                    "monetization_reviewed_at", "monetization_approved_at",
+                    "monetization_review_notes",
                 )
                 values = []
                 for field in fields:
                     value = record.get(field)
                     if field == "category_key" and not value:
                         value = "uncategorized"
+                    elif field == "monetization_risk_level" and not value:
+                        value = "unknown"
+                    elif field in {"monetization_risk_report", "monetization_inputs"}:
+                        value = json.dumps(value or {}, ensure_ascii=False)
+                    elif field == "monetization_review_status":
+                        # Approval from another installation is never portable.
+                        value = "pending"
+                    elif field == "monetization_approved_at":
+                        value = None
                     if field in {"tags", "result"} and value is not None:
                         value = json.dumps(value, ensure_ascii=False)
                     values.append(value)
