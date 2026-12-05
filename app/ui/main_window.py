@@ -1615,7 +1615,12 @@ class YouTubeManagerWindow(QMainWindow):
         return QSettings("YouTubeManagerAI", "YouTubeManagerAI")
 
     def load_storage_settings(self):
-        if not hasattr(self, "storage_provider_combo"):
+        if not all(hasattr(self, name) for name in (
+            "storage_provider_combo", "storage_endpoint_input",
+            "storage_region_input", "storage_bucket_input",
+            "storage_prefix_input", "storage_access_key_input",
+            "storage_secret_key_input",
+        )):
             return
         provider = self.storage_provider_combo.currentData()
         settings = self._storage_settings()
