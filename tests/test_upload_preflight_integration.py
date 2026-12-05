@@ -13,6 +13,7 @@ class UploadPreflightIntegrationTests(unittest.TestCase):
             "status": "uploading",
             "owner_id": "worker-1",
             "result": None,
+            "monetization_review_status": "cleared",
         }
         self.database.get_upload_for_queue_job.return_value = {"id": 44}
         self.database.get_all_uploads.return_value = [
