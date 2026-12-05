@@ -1,6 +1,7 @@
 """Unit tests for persistent scheduled publication records."""
 import tempfile
 import sqlite3
+from contextlib import closing
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -77,7 +78,7 @@ class ScheduledPublicationRepositoryTests(unittest.TestCase):
 
     def test_existing_schedule_schema_migrates_to_failed_status(self):
         legacy_path = Path(self.tempdir.name) / "legacy.sqlite3"
-        with sqlite3.connect(legacy_path) as db:
+        with closing(sqlite3.connect(legacy_path)) as db:
             db.execute("""
                 CREATE TABLE scheduled_publications (
                     schedule_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,6 +98,7 @@ class ScheduledPublicationRepositoryTests(unittest.TestCase):
                 ) VALUES (9, '2026-12-06T09:00:00+00:00', 'UTC',
                           'pending', 'created', 'updated')
             """)
+            db.commit()
         migrated = ScheduledPublicationRepository(legacy_path)
         row = migrated.list_all()[0]
         self.assertEqual(row["queue_job_id"], 9)
