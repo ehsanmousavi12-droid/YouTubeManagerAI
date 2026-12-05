@@ -73,7 +73,11 @@ class ScheduledPublicationRepository:
                 raise ScheduledPublicationError(
                     "A schedule already exists for this queue job."
                 ) from error
-            return self.get(cursor.lastrowid)
+            row = db.execute(
+                "SELECT * FROM scheduled_publications WHERE schedule_id = ?",
+                (cursor.lastrowid,),
+            ).fetchone()
+            return dict(row)
 
     def get(self, schedule_id: int):
         with self._connect() as db:
