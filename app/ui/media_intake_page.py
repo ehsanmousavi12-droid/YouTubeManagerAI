@@ -37,6 +37,8 @@ class InstagramDownloadWorker(QThread):
 class MediaIntakePage(QWidget):
     """Intake UI; acquisition/download workers are separate from registration."""
 
+    send_to_upload = Signal(str, str, str)
+
     def __init__(self, database_path: str | Path, parent=None):
         super().__init__(parent)
         self.database_path = Path(database_path)
@@ -79,6 +81,9 @@ class MediaIntakePage(QWidget):
         self.import_file_button = QPushButton("Import Local Video")
         self.import_file_button.setObjectName("PrimaryButton")
         self.import_file_button.clicked.connect(self.import_file)
+        self.send_to_upload_button = QPushButton("Send Selected to Upload")
+        self.send_to_upload_button.setObjectName("PrimaryButton")
+        self.send_to_upload_button.clicked.connect(self.send_selected_to_upload)
         self.download_button = QPushButton("Download Selected Instagram")
         self.download_button.setObjectName("PrimaryButton")
         self.download_button.clicked.connect(self.download_selected)
@@ -87,6 +92,7 @@ class MediaIntakePage(QWidget):
         actions.addWidget(self.register_url_button)
         actions.addWidget(self.browse_file_button)
         actions.addWidget(self.import_file_button)
+        actions.addWidget(self.send_to_upload_button)
         actions.addWidget(self.download_button)
         actions.addWidget(self.refresh_button)
         layout.addLayout(actions)
@@ -178,6 +184,45 @@ class MediaIntakePage(QWidget):
             self.refresh_items()
         except Exception as error:
             QMessageBox.warning(self, "Could not import local media", str(error))
+
+    def send_selected_to_upload(self):
+        selected = self.table.selectionModel().selectedRows()
+        if not selected:
+            QMessageBox.information(
+                self, "Select an intake item",
+                "Select a media item with status received first.",
+            )
+            return
+        row_index = selected[0].row()
+        id_cell = self.table.item(row_index, 0)
+        if id_cell is None:
+            return
+        try:
+            intake_id = int(id_cell.text())
+            item = next(
+                record for record in self.service.list_items()
+                if record.intake_id == intake_id
+            )
+            if item.status != "received" or not item.media_path:
+                raise ValueError(
+                    "The selected source has not been downloaded/imported into a workspace."
+                )
+            channel = self.channels.get_channel(item.profile_id)
+            if channel is None or not channel.profile.enabled:
+                raise ValueError("The destination channel is missing or disabled.")
+            media_path = Path(item.media_path).expanduser().resolve()
+            if not media_path.is_file():
+                raise ValueError("The intake media file is no longer available.")
+            title = media_path.stem
+            self.send_to_upload.emit(
+                str(media_path), title, channel.profile.youtube_channel_id,
+            )
+            self.status_label.setText(
+                f"Sent intake #{intake_id} to the Upload page. Review metadata and "
+                "complete the existing monetization approval gate before uploading."
+            )
+        except Exception as error:
+            QMessageBox.warning(self, "Could not send media to Upload", str(error))
 
     def download_selected(self):
         if self.download_worker is not None:
