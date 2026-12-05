@@ -123,6 +123,32 @@ class MonetizationApprovalGateTests(unittest.TestCase):
             self.database.claim_queue_job(job_id, "worker-1", lease_seconds=30)
         )
 
+    def test_tampered_low_risk_report_is_rejected(self):
+        job_id = self.create_job()
+        inputs = {
+            "footage_source": "third_party",
+            "has_transformative_commentary": False,
+            "music_rights_confirmed": True,
+            "reused_content": False,
+            "synthetic_media_disclosure_needed": False,
+            "known_policy_sensitive_topic": False,
+        }
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.database.save_monetization_review(
+                job_id=job_id,
+                risk_level="low",
+                report={
+                    "overall_level": "low",
+                    "findings": [],
+                    "disclaimer": "Forged report.",
+                },
+                inputs=inputs,
+                review_status="cleared",
+            )
+        self.assertFalse(
+            self.database.claim_queue_job(job_id, "worker-forged", lease_seconds=30)
+        )
+
     def test_queue_service_refuses_pending_review_before_upload(self):
         job_id = self.create_job()
         queue = PersistentUploadQueue(
