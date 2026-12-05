@@ -149,7 +149,8 @@ def run_test():
         result = second_uploader.upload(
             job_id=job_id,
             video_file=TEST_VIDEO,
-            title="Process Restart Recovery Test"
+            title="Process Restart Recovery Test",
+            owner_id=owner_id
         )
 
         assert result["id"] == "RESTART_TEST_001"
