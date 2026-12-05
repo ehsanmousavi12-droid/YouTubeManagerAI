@@ -7,6 +7,7 @@ must be supplied by the caller and should be stored in the OS credential store.
 from __future__ import annotations
 
 import mimetypes
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -115,7 +116,13 @@ class S3CompatibleStorageClient:
             raise FileNotFoundError(str(source))
         object_key = self._object_key(key)
         content_type, _ = mimetypes.guess_type(source.name)
-        extra_args = {"ContentType": content_type} if content_type else {}
+        digest = hashlib.sha256()
+        with source.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        extra_args = {"Metadata": {"sha256": digest.hexdigest()}}
+        if content_type:
+            extra_args["ContentType"] = content_type
         try:
             self.client.upload_file(
                 str(source),
@@ -126,6 +133,35 @@ class S3CompatibleStorageClient:
         except Exception as error:
             raise StorageOperationError("Cloud upload failed.") from error
         return object_key
+
+    def verify_object(
+        self,
+        key: str,
+        *,
+        expected_sha256: str,
+        expected_size: int,
+    ) -> bool:
+        object_key = self._object_key(key)
+        try:
+            metadata = self.client.head_object(
+                Bucket=self.config.bucket,
+                Key=object_key,
+            )
+        except Exception as error:
+            raise StorageOperationError(
+                "Could not verify the uploaded cloud object."
+            ) from error
+        actual_size = int(metadata.get("ContentLength", -1))
+        actual_hash = str((metadata.get("Metadata") or {}).get("sha256", ""))
+        if actual_size != int(expected_size):
+            raise StorageOperationError(
+                "Cloud object size does not match the local file."
+            )
+        if actual_hash.lower() != str(expected_sha256).lower():
+            raise StorageOperationError(
+                "Cloud object SHA-256 metadata does not match the local file."
+            )
+        return True
 
     def download_file(self, key: str, destination: str | Path) -> Path:
         object_key = self._object_key(key)
