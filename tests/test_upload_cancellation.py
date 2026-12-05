@@ -4,7 +4,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from app.core.resumable_youtube_uploader import ResumableYouTubeUploader
+from app.core.upload_cancellation import check_upload_cancelled
 from app.database.database import Database
 
 
@@ -48,11 +48,11 @@ class UploadCancellationTests(unittest.TestCase):
         event = threading.Event()
         event.set()
         with self.assertRaisesRegex(InterruptedError, "cancelled by user"):
-            ResumableYouTubeUploader._check_cancelled(event)
+            check_upload_cancelled(event)
 
     def test_resumable_uploader_continues_when_not_cancelled(self):
         event = threading.Event()
-        ResumableYouTubeUploader._check_cancelled(event)
+        check_upload_cancelled(event)
 
 
 if __name__ == "__main__":
