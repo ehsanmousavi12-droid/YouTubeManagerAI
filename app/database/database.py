@@ -104,7 +104,8 @@ class Database:
                 "upload_file_size": "INTEGER",
                 "uploaded_bytes": "INTEGER DEFAULT 0",
                 "file_signature": "TEXT",
-                "source_video_file": "TEXT"
+                "source_video_file": "TEXT",
+                "channel_id": "TEXT"
             }
 
             for column, definition in migrations.items():
@@ -298,7 +299,8 @@ class Database:
         description="",
         category_id="22",
         privacy="private",
-        tags=None
+        tags=None,
+        channel_id=None
     ):
         if not title or not title.strip():
             raise ValueError("Video title cannot be empty.")
@@ -314,13 +316,14 @@ class Database:
         with self.connect() as db:
             cursor = db.execute("""
                 INSERT INTO queue_jobs (
-                    video_file, source_video_file, title, description, category_id,
+                    video_file, source_video_file, channel_id, title, description, category_id,
                     privacy, tags, status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
             """, (
                 video_file,
                 video_file,
+                channel_id,
                 title,
                 description,
                 category_id,
@@ -362,13 +365,14 @@ class Database:
 
             queue_cursor = db.execute("""
                 INSERT INTO queue_jobs (
-                    video_file, source_video_file, title, description, category_id,
+                    video_file, source_video_file, channel_id, title, description, category_id,
                     privacy, tags, status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
             """, (
                 video_file,
                 video_file,
+                channel_id,
                 title,
                 description,
                 category_id,
