@@ -90,7 +90,7 @@ class MainDataImporterTests(unittest.TestCase):
         payload["queue_jobs"] = [dict(self.payload["queue_jobs"][0], privacy="not-valid")]
         with self.assertRaises(ValueError):
             self.importer.import_payload(payload)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM queue_jobs").fetchone()[0], 0)
 
     def test_nonexistent_database_rejected(self):
