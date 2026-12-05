@@ -26,7 +26,7 @@ The packaged application stores writable data under `%LOCALAPPDATA%/YouTubeManag
 
 Open Settings and choose **Test YouTube Connection**. If no token exists yet, select the Google OAuth desktop client JSON file when prompted. Google authorization then runs in the browser, and the token is saved in the application data directory. Use **Reauthorize Google Account** if the saved authorization is revoked or needs replacement.
 
-Existing development database data is not automatically migrated or overwritten. To migrate it, open Settings → Restore Database Backup and select the existing `app/database/youtube_manager.db` file from the development workspace. The application validates the SQLite database and creates a safety backup of the current database before replacing it. The selected source file is not modified. Keep a separate copy of the source database until the restored data has been checked.
+Existing development database data is not automatically migrated or overwritten. To migrate it, open Settings → Restore Database Backup and select the existing `app/database/youtube_manager.db` file from the development workspace. The application validates the SQLite database and creates a safety backup of the current database before replacing it. The selected source file is not modified. Keep a separate copy of the source database until the restored data has been checked. Queue records retain their original video file paths, so the videos must remain at those paths or be moved back to them before retrying or uploading.
 
 ## CI artifact
 
