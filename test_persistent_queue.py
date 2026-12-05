@@ -90,16 +90,23 @@ def main():
 
     print("PASS: Jobs survived restart")
 
-    # Retry failed job.
-    print("\nTESTING FAILED JOB RETRY")
+    # Automatic retry is intentionally disabled until the previous
+    # YouTube upload has been reconciled, preventing duplicate uploads.
+    print("\nTESTING FAILED JOB RETRY SAFETY")
 
-    queue.retry_failed_job(id2)
+    try:
+        queue.retry_failed_job(id2)
+    except RuntimeError as error:
+        assert "temporarily disabled" in str(error)
+    else:
+        raise AssertionError(
+            "A failed job was retried without reconciliation."
+        )
 
     retried_job = database.get_queue_job(id2)
+    assert retried_job["status"] == "failed"
 
-    assert retried_job["status"] == "queued"
-
-    print("PASS: Failed job returned to queue")
+    print("PASS: Failed job remains blocked pending reconciliation")
 
     # Simulate a genuinely expired upload lease.
     print("\nTESTING EXPIRED JOB RECOVERY")
