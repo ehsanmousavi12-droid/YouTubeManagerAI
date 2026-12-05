@@ -19,9 +19,8 @@ class UploadService:
         preflight=None,
         media_processor=None
     ):
-        if uploader is None:
-            from app.core.youtube_uploader import YouTubeUploader
-            uploader = YouTubeUploader()
+        # Defer the Google API import until a YouTube account operation is
+        # actually required. Queueing for a registered channel does not need it.
         self.uploader = uploader
         self.default_uploader = uploader
         self.database = database or Database()
@@ -29,6 +28,13 @@ class UploadService:
         self.default_resumable_uploader = resumable_uploader
         self.preflight = preflight
         self.media_processor = media_processor
+
+    def _get_default_uploader(self):
+        if self.default_uploader is None:
+            from app.core.youtube_uploader import YouTubeUploader
+            self.default_uploader = YouTubeUploader()
+        self.uploader = self.default_uploader
+        return self.default_uploader
 
     def _get_channel_category(self, channel_id):
         if not channel_id:
@@ -88,7 +94,7 @@ class UploadService:
                     f"OAuth token file for channel {selected_channel_id} is missing."
                 )
         else:
-            channel = self.uploader.get_channel()
+            channel = self._get_default_uploader().get_channel()
             selected_channel_id = channel["id"]
 
         return self.database.create_queue_job_with_history(
@@ -238,7 +244,7 @@ class UploadService:
                 if channel["id"] != selected_channel_id:
                     raise RuntimeError("OAuth token does not match the selected YouTube channel.")
             else:
-                channel = self.uploader.get_channel()
+                channel = self._get_default_uploader().get_channel()
                 selected_channel_id = channel["id"]
 
             created = self.database.create_queue_job_with_history(
@@ -304,6 +310,9 @@ class UploadService:
                     token_file=profile.token_file,
                     session_store=UploadSessionStore(database=self.database),
                 )
+
+        if self.uploader is None:
+            self._get_default_uploader()
 
         channel = self.uploader.get_channel()
         channel_id = channel["id"]
