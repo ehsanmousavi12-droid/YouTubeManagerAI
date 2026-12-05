@@ -17,7 +17,7 @@ class MainDataImporterTests(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE queue_jobs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    video_file TEXT NOT NULL, title TEXT NOT NULL,
+                    video_file TEXT NOT NULL, source_video_file TEXT, title TEXT NOT NULL,
                     description TEXT DEFAULT '', category_id TEXT DEFAULT '22',
                     privacy TEXT NOT NULL DEFAULT 'private', tags TEXT DEFAULT '[]',
                     status TEXT NOT NULL DEFAULT 'queued', result TEXT, error TEXT,
@@ -47,7 +47,7 @@ class MainDataImporterTests(unittest.TestCase):
                 "queue_job_id": 12, "owner_id": "SECRET",
             }],
             "queue_jobs": [{
-                "id": 12, "video_file": "A.mp4", "title": "Title A",
+                "id": 12, "video_file": "A.mp4", "source_video_file": "A.mp4", "title": "Title A",
                 "description": "Desc", "category_id": "22", "privacy": "private",
                 "tags": ["test"], "status": "completed", "result": {"video_id": "vid-a"},
                 "error": None, "created_at": "2026-12-01", "updated_at": "2026-12-02",
