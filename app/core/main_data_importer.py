@@ -56,7 +56,7 @@ class MainDataImporter:
                     continue
 
                 fields = (
-                    "video_file", "title", "description", "category_id",
+                    "video_file", "source_video_file", "title", "description", "category_id",
                     "privacy", "tags", "status", "result", "error",
                     "created_at", "updated_at",
                 )
