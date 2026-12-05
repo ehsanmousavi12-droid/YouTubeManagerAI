@@ -15,7 +15,7 @@ Write-Host "Running unit tests..."
 & $Python -m unittest discover -s tests -v
 
 Write-Host "Building YouTube Manager AI (onedir)..."
-& $Python -m PyInstaller --noconfirm --clean --windowed --onedir --name YouTubeManagerAI --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-all google.auth --collect-all keyring --collect-all PySide6 (Join-Path $RepoRoot "app\ui\main_window.py")
+& $Python -m PyInstaller --noconfirm --clean --windowed --onedir --name YouTubeManagerAI --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-all google.auth --collect-all keyring --collect-all boto3 --collect-all botocore --collect-all PySide6 (Join-Path $RepoRoot "app\ui\main_window.py")
 
 $Executable = Join-Path $RepoRoot "dist\YouTubeManagerAI\YouTubeManagerAI.exe"
 if (-not (Test-Path $Executable)) {
