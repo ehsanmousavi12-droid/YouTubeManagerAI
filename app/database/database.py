@@ -360,7 +360,8 @@ class Database:
         category_id="22",
         privacy="private",
         tags=None,
-        channel_id=None
+        channel_id=None,
+        category_key="uncategorized"
     ):
         """
         Create a queue job and its upload-history record atomically.
@@ -383,9 +384,10 @@ class Database:
             queue_cursor = db.execute("""
                 INSERT INTO queue_jobs (
                     video_file, source_video_file, channel_id, title, description, category_id,
-                    privacy, tags, status, created_at, updated_at
+                    privacy, tags, status, created_at, updated_at,
+                    category_key
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)
             """, (
                 video_file,
                 video_file,
