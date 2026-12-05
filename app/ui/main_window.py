@@ -2,6 +2,8 @@
 import sys
 import os
 import json
+import csv
+import io
 import keyring
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QSettings
@@ -852,8 +854,21 @@ class YouTubeManagerWindow(QMainWindow):
         title.setObjectName("PageTitle")
         refresh_button = QPushButton("Refresh")
         refresh_button.clicked.connect(self.refresh_queue)
+        copy_button = QPushButton("Copy Queue")
+        copy_button.clicked.connect(
+            lambda: self.copy_table_to_clipboard(self.queue_table, "Queue")
+        )
+        export_button = QPushButton("Export Queue CSV")
+        export_button.clicked.connect(
+            lambda: self.export_table_csv(self.queue_table, "youtube_manager_queue.csv")
+        )
+        import_button = QPushButton("Import Queue + History JSON")
+        import_button.clicked.connect(self.import_main_data)
         header_layout.addWidget(title)
         header_layout.addStretch()
+        header_layout.addWidget(copy_button)
+        header_layout.addWidget(export_button)
+        header_layout.addWidget(import_button)
         header_layout.addWidget(refresh_button)
         layout.addLayout(header_layout)
 
@@ -865,9 +880,10 @@ class YouTubeManagerWindow(QMainWindow):
         layout.addWidget(description)
 
         self.queue_table = QTableWidget()
-        self.queue_table.setColumnCount(7)
+        self.queue_table.setColumnCount(8)
         self.queue_table.setHorizontalHeaderLabels([
-            "Job ID", "Video Title", "Status", "Channel ID", "Source File", "Updated", "Error",
+            "Job ID", "Video Title", "Category", "Status", "Channel ID",
+            "Source File", "Updated", "Error",
         ])
         self.queue_table.setAlternatingRowColors(True)
         self.queue_table.setEditTriggers(
@@ -880,8 +896,8 @@ class YouTubeManagerWindow(QMainWindow):
         header = self.queue_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.queue_table)
 
         schedule_header = QHBoxLayout()
@@ -927,6 +943,57 @@ class YouTubeManagerWindow(QMainWindow):
         layout.addWidget(self.schedule_table)
         return page
 
+    def copy_table_to_clipboard(self, table, label):
+        buffer = io.StringIO()
+        writer = csv.writer(buffer, delimiter="\\t", lineterminator="\\n")
+        headers = [
+            table.horizontalHeaderItem(column).text()
+            for column in range(table.columnCount())
+        ]
+        writer.writerow(headers)
+        for row in range(table.rowCount()):
+            writer.writerow([
+                table.item(row, column).text()
+                if table.item(row, column) is not None else ""
+                for column in range(table.columnCount())
+            ])
+        QApplication.clipboard().setText(buffer.getvalue())
+        QMessageBox.information(
+            self, "Copied",
+            f"{label} list copied to the clipboard."
+        )
+
+    def export_table_csv(self, table, default_name):
+        target_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export list as CSV",
+            default_name,
+            "CSV files (*.csv)",
+        )
+        if not target_path:
+            return
+        try:
+            with open(target_path, "w", encoding="utf-8-sig", newline="") as output:
+                writer = csv.writer(output)
+                writer.writerow([
+                    table.horizontalHeaderItem(column).text()
+                    for column in range(table.columnCount())
+                ])
+                for row in range(table.rowCount()):
+                    writer.writerow([
+                        table.item(row, column).text()
+                        if table.item(row, column) is not None else ""
+                        for column in range(table.columnCount())
+                    ])
+            QMessageBox.information(
+                self, "Export completed",
+                f"List exported successfully:\\n{target_path}"
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Export failed", f"Could not export list:\\n{error}"
+            )
+
     def refresh_queue(self):
         try:
             jobs = self.database.get_all_queue_jobs(limit=10000)
@@ -935,6 +1002,7 @@ class YouTubeManagerWindow(QMainWindow):
                 values = [
                     str(job.get("id", "")),
                     str(job.get("title", "")),
+                    str(job.get("category_key") or "uncategorized"),
                     str(job.get("status", "")),
                     str(job.get("channel_id") or "Default"),
                     str(job.get("video_file", "")),
@@ -1226,9 +1294,22 @@ class YouTubeManagerWindow(QMainWindow):
 
         refresh_button = QPushButton("Refresh")
         refresh_button.clicked.connect(self.refresh_history)
+        copy_button = QPushButton("Copy History")
+        copy_button.clicked.connect(
+            lambda: self.copy_table_to_clipboard(self.history_table, "History")
+        )
+        export_button = QPushButton("Export History CSV")
+        export_button.clicked.connect(
+            lambda: self.export_table_csv(self.history_table, "youtube_manager_history.csv")
+        )
+        import_button = QPushButton("Import Queue + History JSON")
+        import_button.clicked.connect(self.import_main_data)
 
         header_layout.addWidget(title)
         header_layout.addStretch()
+        header_layout.addWidget(copy_button)
+        header_layout.addWidget(export_button)
+        header_layout.addWidget(import_button)
         header_layout.addWidget(refresh_button)
         layout.addLayout(header_layout)
 
@@ -1239,14 +1320,16 @@ class YouTubeManagerWindow(QMainWindow):
         layout.addWidget(description)
 
         self.history_table = QTableWidget()
-        self.history_table.setColumnCount(8)
+        self.history_table.setColumnCount(10)
 
         self.history_table.setHorizontalHeaderLabels([
             "ID",
             "Video Title",
+            "Category",
             "Status",
             "Progress",
             "Privacy",
+            "Channel ID",
             "Date",
             "YouTube Video ID",
             "YouTube Link",
@@ -2335,9 +2418,11 @@ class YouTubeManagerWindow(QMainWindow):
                 values = [
                     str(upload["id"]),
                     title,
+                    str(upload.get("category_key") or "uncategorized"),
                     status,
                     f"{progress}%",
                     privacy,
+                    str(upload.get("channel_id") or "Default"),
                     str(created_at),
                     video_id,
                     (
