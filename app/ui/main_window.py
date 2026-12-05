@@ -1973,7 +1973,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.workspace_secret_key_input.clear()
         self.channel_workspace_status.setText(
             f"Editing workspace for {channel_item.text()}. "
-            "Storage credentials are not stored in this form."
+            "Cloud credentials are stored securely in Windows Credential Manager."
         )
 
     def save_selected_channel_workspace(self):
@@ -2170,7 +2170,7 @@ class YouTubeManagerWindow(QMainWindow):
                 f"{result['display_name']}: YouTube — {result['youtube']}; "
                 f"Cloud — {result['cloud']}"
             )
-        self.channel_profiles_status.setText("\\n".join(lines))
+        self.channel_profiles_status.setText("\n".join(lines))
 
     def channel_connection_test_worker_finished(self):
         self.test_selected_channel_button.setEnabled(True)
