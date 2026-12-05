@@ -1,0 +1,79 @@
+# YouTube Manager AI
+
+Windows desktop application for managing YouTube upload workflows, queue state, channel configuration, media validation, and local operational data.
+
+## Current implementation
+
+- PySide6 desktop interface with dashboard, upload, history, and settings views.
+- SQLite-backed upload history and persistent queue with worker leases and resumable upload session recovery.
+- Media preflight: reject sources below 480p, accept 480p–1440p, and calculate aspect-ratio-preserving downscales for larger sources.
+- Duplicate-upload checks against completed local upload history.
+- Channel profile registry, scheduling helpers, and a persistent scheduled-publication repository.
+- Optional subtitle sidecar validation and MP4 soft-subtitle command generation.
+- Offline monetization-risk heuristics; these are warnings, not a YouTube policy or monetization guarantee.
+- Verified SQLite backup and restore-to-new-file tools.
+- JSON main-data export/import with secret-field redaction, transactional merge, and duplicate skipping.
+- Fail-closed cloud-AI consent gate. No cloud AI provider is invoked by this gate.
+
+## Requirements
+
+- Windows 10 x64 or later.
+- Python 3.13 for development.
+- FFmpeg/FFprobe for media probing and processing features.
+- A Google OAuth desktop client and authorized YouTube account for live YouTube operations.
+
+Install dependencies:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Run the desktop application:
+
+```powershell
+python -m app.ui.main_window
+```
+
+Run unit tests:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+## Windows packaging
+
+Build a PyInstaller onedir application:
+
+```powershell
+./packaging/build_windows.ps1
+```
+
+The executable is written to `dist/YouTubeManagerAI/YouTubeManagerAI.exe`. Distribute the entire folder, not only the executable. GitHub Actions also builds a Windows artifact on pushes to the development branch; artifacts are temporary CI outputs and are not signed installers.
+
+## Local application data
+
+- Packaged builds use `%LOCALAPPDATA%/YouTubeManagerAI/`.
+- Development builds preserve the existing `G:\YouTubeManagerAI\development` data location when that directory exists.
+- Set `YOUTUBE_MANAGER_DATA_DIR` to override the data location.
+- OAuth tokens, databases, backups, logs, and local exports must remain outside source control.
+
+## Data exchange and GitHub
+
+Local JSON import/export is implemented. **Automatic GitHub synchronization of operational data is not implemented yet.** The source repository must be private before any such sync is enabled. Never commit OAuth tokens, resumable session URLs, private video files, or live database exports to a public repository.
+
+## Important limitations
+
+- Scheduled publication records are persisted, but a due-job dispatcher and end-to-end scheduled upload execution are not yet integrated.
+- Storage providers are registry/planning entries; cloud storage connectors and credential flows are not yet implemented.
+- Cloud AI consent enforcement is a foundation only; no cloud AI feature currently consumes it.
+- Channel profile management is not yet fully integrated into multi-account OAuth selection in the UI.
+- Full end-to-end testing against the user's Windows machine, installed FFmpeg build, Google OAuth environment, and actual YouTube channels is still required before release.
+- Monetization-risk results are heuristic and cannot guarantee eligibility or approval.
+
+## Security
+
+Do not share OAuth credentials or tokens in chat or commit them. Use a private repository for any future GitHub-based operational-data backup, and request explicit approval before enabling cloud services or uploading user data.
+
+## Project status
+
+This is an active development branch, not a finished release. See GitHub Actions for current automated test and Windows packaging results.
