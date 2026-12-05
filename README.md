@@ -12,7 +12,7 @@ Windows desktop application for managing YouTube upload workflows, queue state, 
 - Duplicate-upload checks against completed local upload history.
 - Channel profile registry, scheduling helpers, and a persistent scheduled-publication repository.
 - Optional subtitle sidecar validation and MP4 soft-subtitle command generation.
-- Monetization Guardian review dialog with persistent risk assessments. Low/medium risk can be cleared after review; high/unknown risk requires explicit manual approval. Queue claiming, direct upload, and scheduled dispatch enforce the review decision.
+- Monetization Guardian review dialog with persistent risk assessments. Low/medium risk can be cleared after review; high/unknown risk requires explicit manual approval. Queue claiming, direct upload, and scheduled dispatch enforce the review decision. Approval is bound to the reviewed source file's path/size/modification-time fingerprint and is invalidated if that source changes. Imported queue jobs always require fresh local review.
 - Verified SQLite backup and restore-to-new-file tools, with explicit backup upload to S3-compatible Oracle, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2 endpoints.
 - JSON main-data export/import with secret-field redaction, transactional merge, and duplicate skipping.
 - Fail-closed cloud-AI consent gate. No cloud AI provider is invoked by this gate.
