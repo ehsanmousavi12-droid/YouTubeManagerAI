@@ -403,10 +403,21 @@ class Database:
 
     def get_queue_job(self, job_id):
         with self.connect() as db:
-            record = db.execute(
-                "SELECT * FROM queue_jobs WHERE id = ?",
-                (job_id,)
-            ).fetchone()
+            record = db.execute("""
+                SELECT
+                    queue_jobs.*,
+                    CASE
+                        WHEN queue_jobs.status = 'completed' THEN 100.0
+                        WHEN upload_history.progress IS NOT NULL
+                            THEN upload_history.progress
+                        ELSE 0.0
+                    END AS progress
+                FROM queue_jobs
+                LEFT JOIN upload_history
+                    ON upload_history.queue_job_id = queue_jobs.id
+                WHERE queue_jobs.id = ?
+                LIMIT 1
+            """, (job_id,)).fetchone()
 
             if not record:
                 return None
@@ -423,9 +434,18 @@ class Database:
     def get_all_queue_jobs(self, limit=100):
         with self.connect() as db:
             records = db.execute("""
-                SELECT *
+                SELECT
+                    queue_jobs.*,
+                    CASE
+                        WHEN queue_jobs.status = 'completed' THEN 100.0
+                        WHEN upload_history.progress IS NOT NULL
+                            THEN upload_history.progress
+                        ELSE 0.0
+                    END AS progress
                 FROM queue_jobs
-                ORDER BY id ASC
+                LEFT JOIN upload_history
+                    ON upload_history.queue_job_id = queue_jobs.id
+                ORDER BY queue_jobs.id ASC
                 LIMIT ?
             """, (limit,)).fetchall()
 
@@ -560,12 +580,32 @@ class Database:
         if not isinstance(result, dict):
             raise ValueError("Result must be a dictionary.")
 
-        if not (result.get("id") or result.get("video_id")):
+        video_id = result.get("id") or result.get("video_id")
+
+        if not video_id:
             raise ValueError("Result must contain a YouTube video ID.")
 
         now = datetime.now(timezone.utc).isoformat()
 
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            job_record = db.execute("""
+                SELECT *
+                FROM queue_jobs
+                WHERE id = ?
+                AND status = 'uploading'
+                AND owner_id = ?
+            """, (job_id, owner_id)).fetchone()
+
+            if job_record is None:
+                raise RuntimeError(
+                    "Could not complete queue job: "
+                    "job is missing or ownership was lost."
+                )
+
+            job = dict(job_record)
+
             cursor = db.execute("""
                 UPDATE queue_jobs
                 SET status = 'completed',
@@ -589,6 +629,50 @@ class Database:
                     "Could not complete queue job: "
                     "job is missing or ownership was lost."
                 )
+
+            history = db.execute("""
+                SELECT id
+                FROM upload_history
+                WHERE queue_job_id = ?
+                LIMIT 1
+            """, (job_id,)).fetchone()
+
+            if history is None:
+                db.execute("""
+                    INSERT INTO upload_history (
+                        video_id, title, description, file_path,
+                        channel_id, privacy, status, progress,
+                        error, created_at, updated_at, queue_job_id
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, 'completed', 100,
+                            NULL, ?, ?, ?)
+                """, (
+                    video_id,
+                    job["title"],
+                    job["description"] or "",
+                    job["video_file"],
+                    result.get("channel_id"),
+                    job["privacy"],
+                    now,
+                    now,
+                    job_id
+                ))
+            else:
+                db.execute("""
+                    UPDATE upload_history
+                    SET video_id = ?,
+                        channel_id = COALESCE(?, channel_id),
+                        status = 'completed',
+                        progress = 100,
+                        error = NULL,
+                        updated_at = ?
+                    WHERE queue_job_id = ?
+                """, (
+                    video_id,
+                    result.get("channel_id"),
+                    now,
+                    job_id
+                ))
 
         return True
 
