@@ -552,6 +552,38 @@ class Database:
             if cursor.rowcount == 0:
                 raise ValueError("Queue job not found.")
 
+    def interrupt_queue_job(self, job_id, owner_id, reason):
+        """Stop an owned upload and retain its resumable session for recovery."""
+        if not owner_id:
+            raise ValueError("Owner ID is required.")
+        message = str(reason or "Upload cancelled by user.")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                UPDATE queue_jobs
+                SET status = 'interrupted',
+                    error = ?,
+                    owner_id = NULL,
+                    lease_expires_at = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                  AND status = 'uploading'
+                  AND owner_id = ?
+            """, (message, now, job_id, owner_id))
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    "Could not cancel queue job: it is missing or ownership was lost."
+                )
+            db.execute("""
+                UPDATE upload_history
+                SET status = 'interrupted',
+                    error = ?,
+                    updated_at = ?
+                WHERE queue_job_id = ?
+            """, (message, now, job_id))
+        return True
+
     def fail_queue_job(self, job_id, owner_id, error):
         """
         Atomically fail a job and its linked history record.
