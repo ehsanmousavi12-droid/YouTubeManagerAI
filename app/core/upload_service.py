@@ -1,4 +1,3 @@
-
 import logging
 
 from app.core.youtube_uploader import YouTubeUploader
@@ -151,8 +150,6 @@ class UploadService:
             upload_id
         )
 
-        # Recover a result saved by a previous process.
-        # This prevents uploading the same video again after a crash.
         saved_result = queue_job.get("result")
         saved_video_id = self._get_video_id(saved_result)
 
@@ -175,7 +172,8 @@ class UploadService:
                 upload_id,
                 status="completed",
                 progress=100,
-                video_id=saved_video_id
+                video_id=saved_video_id,
+                channel_id=channel_id
             )
 
             return result
@@ -185,6 +183,7 @@ class UploadService:
                 upload_id,
                 status="uploading",
                 progress=0,
+                channel_id=channel_id,
                 clear_error=True
             )
 
@@ -223,7 +222,8 @@ class UploadService:
                 upload_id,
                 status="completed",
                 progress=100,
-                video_id=video_id
+                video_id=video_id,
+                channel_id=channel_id
             )
 
             result = self._prepare_result(
@@ -242,8 +242,6 @@ class UploadService:
             return result
 
         except Exception as error:
-            # Do not mark the history as failed if this worker
-            # has lost ownership of the queue job.
             try:
                 current_job = self.database.get_queue_job(job_id)
 
