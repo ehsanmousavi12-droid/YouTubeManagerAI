@@ -14,8 +14,10 @@ DB_PATH = get_database_path()
 
 class Database:
 
-    def __init__(self, db_path=DB_PATH):
-        self.db_path = os.path.abspath(db_path)
+    def __init__(self, db_path=None):
+        # Resolve the path at instance creation so runtime data-directory
+        # overrides are honored even when this module was imported earlier.
+        self.db_path = os.path.abspath(db_path or get_database_path())
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self.initialize()
 
