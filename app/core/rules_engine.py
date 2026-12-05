@@ -162,10 +162,7 @@ class RulesEngine:
         requested_format = content_format or rules.content_format
         if requested_format not in VALID_CONTENT_FORMATS:
             messages.append("Rejected: invalid content format.")
-        elif rules.content_format != "both" and requested_format not in {
-            rules.content_format,
-            "both",
-        }:
+        elif rules.content_format != "both" and requested_format != rules.content_format:
             messages.append(
                 f"Rejected: channel only permits {rules.content_format} content."
             )
