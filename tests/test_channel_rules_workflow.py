@@ -119,6 +119,32 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
         )
 
 
+    def test_subtitle_sidecar_is_passed_to_media_processor_for_embedding(self):
+        subtitle = self.source.with_suffix(".srt")
+        subtitle.write_text(
+            "1\\n00:00:00,000 --> 00:00:01,000\\nCaption\\n",
+            encoding="utf-8",
+        )
+        self.service.media_processor = Mock()
+        result_path = self.service._prepare_media_for_upload(
+            str(self.source),
+            self.report,
+            job_id=9,
+            owner_id="worker-1",
+            subtitle_file=subtitle,
+        )
+        self.assertNotEqual(result_path, str(self.source))
+        self.service.media_processor.process.assert_called_once_with(
+            self.source.resolve(),
+            Path(result_path),
+            overwrite=False,
+            subtitle_path=subtitle,
+        )
+        self.database.update_queue_job_media_path.assert_called_once_with(
+            9, "worker-1", result_path
+        )
+
+
 class ChannelScheduleDispatchWorkflowTests(unittest.TestCase):
     def test_disabled_channel_schedule_is_skipped_without_dispatch_or_transition(self):
         from app.ui.main_window import QueueProcessingWorker
