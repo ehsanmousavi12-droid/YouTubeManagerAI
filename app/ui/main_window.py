@@ -47,6 +47,11 @@ from app.core.scheduled_publication_repository import ScheduledPublicationReposi
 from app.core.persistent_upload_queue import PersistentUploadQueue
 from app.core.github_data_sync import GitHubDataSyncClient
 from app.core.channel_profiles import ChannelProfileRegistry
+from app.core.channel_workspaces import (
+    CHANNEL_CATEGORY_PRESETS,
+    ChannelWorkspaceRegistry,
+)
+from app.core.app_paths import get_data_directory
 from app.core.youtube_channel_manager import YouTubeChannelManager
 from app.core.s3_storage import S3CompatibleStorageClient, S3StorageConfig
 from datetime import datetime
@@ -424,12 +429,14 @@ class YouTubeManagerWindow(QMainWindow):
         self.queue_button = self.create_nav_button("Queue", 2)
         self.history_button = self.create_nav_button("History", 3)
         self.settings_button = self.create_nav_button("Settings", 4)
+        self.channel_workspaces_button = self.create_nav_button("Channel Workspaces", 5)
 
         sidebar_layout.addWidget(self.dashboard_button)
         sidebar_layout.addWidget(self.upload_button)
         sidebar_layout.addWidget(self.queue_button)
         sidebar_layout.addWidget(self.history_button)
         sidebar_layout.addWidget(self.settings_button)
+        sidebar_layout.addWidget(self.channel_workspaces_button)
         sidebar_layout.addStretch()
 
         version_label = QLabel("Version 0.1")
@@ -442,6 +449,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.pages.addWidget(self.create_queue_page())
         self.pages.addWidget(self.create_history_page())
         self.pages.addWidget(self.create_settings_page())
+        self.pages.addWidget(self.create_channel_workspaces_page())
 
         main_layout.addWidget(sidebar)
         main_layout.addWidget(self.pages)
@@ -1544,6 +1552,253 @@ class YouTubeManagerWindow(QMainWindow):
         page_layout.addWidget(scroll_area)
         return page
 
+
+    def create_channel_workspaces_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(16)
+
+        title = QLabel("Channel Workspaces")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+
+        description = QLabel(
+            "Manage each YouTube channel as an independent workspace. "
+            "Assign its content category, local workspace folder, and cloud "
+            "storage destination. Cloud credentials and live connection tests "
+            "will be configured in a later implementation phase."
+        )
+        description.setWordWrap(True)
+        description.setStyleSheet("color: #999999;")
+        layout.addWidget(description)
+
+        self.channel_workspace_table = QTableWidget()
+        self.channel_workspace_table.setColumnCount(5)
+        self.channel_workspace_table.setHorizontalHeaderLabels([
+            "Channel", "Category", "Cloud Provider", "Bucket / Container",
+            "Workspace Status",
+        ])
+        self.channel_workspace_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.channel_workspace_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.channel_workspace_table.setSelectionMode(
+            QTableWidget.SelectionMode.SingleSelection
+        )
+        self.channel_workspace_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.channel_workspace_table.setMinimumHeight(190)
+        self.channel_workspace_table.itemSelectionChanged.connect(
+            self.load_selected_channel_workspace
+        )
+        layout.addWidget(self.channel_workspace_table)
+
+        editor = QFrame()
+        editor.setObjectName("SettingsCard")
+        editor_layout = QVBoxLayout(editor)
+        editor_layout.setContentsMargins(20, 18, 20, 18)
+        editor_layout.setSpacing(10)
+
+        editor_title = QLabel("Workspace Configuration")
+        editor_title.setStyleSheet("font-size: 15pt; font-weight: bold;")
+        editor_layout.addWidget(editor_title)
+
+        form = QFormLayout()
+        self.workspace_category_combo = QComboBox()
+        self.workspace_category_combo.addItem("Uncategorized", "uncategorized")
+        for category_key, category_label in CHANNEL_CATEGORY_PRESETS:
+            self.workspace_category_combo.addItem(category_label, category_key)
+        form.addRow("Content category", self.workspace_category_combo)
+
+        self.workspace_directory_input = QLineEdit()
+        self.workspace_directory_input.setPlaceholderText(
+            "Local folder for this channel's working files"
+        )
+        form.addRow("Workspace folder", self.workspace_directory_input)
+
+        self.workspace_provider_combo = QComboBox()
+        self.workspace_provider_combo.addItem("Not assigned", None)
+        self.workspace_provider_combo.addItem("Oracle Cloud", "oracle_cloud")
+        self.workspace_provider_combo.addItem("Cloudflare R2", "cloudflare_r2")
+        self.workspace_provider_combo.addItem(
+            "Google Cloud Storage", "google_cloud"
+        )
+        self.workspace_provider_combo.addItem("Backblaze B2", "backblaze_b2")
+        form.addRow("Cloud provider", self.workspace_provider_combo)
+
+        self.workspace_bucket_input = QLineEdit()
+        self.workspace_bucket_input.setPlaceholderText("Bucket or container name")
+        form.addRow("Bucket / container", self.workspace_bucket_input)
+
+        self.workspace_prefix_input = QLineEdit()
+        self.workspace_prefix_input.setPlaceholderText(
+            "Optional object prefix, e.g. videos/source"
+        )
+        form.addRow("Storage prefix", self.workspace_prefix_input)
+
+        self.workspace_credential_ref_input = QLineEdit()
+        self.workspace_credential_ref_input.setPlaceholderText(
+            "Optional keyring reference; never enter a password here"
+        )
+        form.addRow("Credential reference", self.workspace_credential_ref_input)
+
+        editor_layout.addLayout(form)
+
+        actions = QHBoxLayout()
+        self.save_workspace_button = QPushButton("Save Workspace")
+        self.save_workspace_button.setObjectName("PrimaryButton")
+        self.save_workspace_button.clicked.connect(
+            self.save_selected_channel_workspace
+        )
+        actions.addWidget(self.save_workspace_button)
+        actions.addStretch()
+        editor_layout.addLayout(actions)
+
+        self.channel_workspace_status = QLabel(
+            "Select a channel to configure its workspace."
+        )
+        self.channel_workspace_status.setWordWrap(True)
+        self.channel_workspace_status.setStyleSheet("color: #aaaaaa;")
+        editor_layout.addWidget(self.channel_workspace_status)
+
+        layout.addWidget(editor)
+        layout.addStretch()
+        return page
+
+    def refresh_channel_workspaces(self):
+        if not hasattr(self, "channel_workspace_table"):
+            return
+
+        profiles = ChannelProfileRegistry(
+            self.database.db_path
+        ).list_profiles(enabled_only=False)
+        registry = ChannelWorkspaceRegistry(self.database.db_path)
+        data_root = get_data_directory()
+
+        self.channel_workspace_table.blockSignals(True)
+        self.channel_workspace_table.setRowCount(len(profiles))
+        for row, profile in enumerate(profiles):
+            default_directory = (
+                data_root / "channels" / profile.youtube_channel_id / "workspace"
+            )
+            workspace = registry.ensure_workspace(
+                profile.profile_id,
+                workspace_dir=default_directory,
+            )
+            provider = workspace.storage_provider_key or "Not assigned"
+            bucket = workspace.storage_bucket or "—"
+            status = (
+                "Configured"
+                if workspace.storage_provider_key and workspace.storage_bucket
+                else "Needs setup"
+            )
+            channel_item = QTableWidgetItem(profile.display_name)
+            channel_item.setData(Qt.ItemDataRole.UserRole, profile.profile_id)
+            values = [
+                channel_item,
+                QTableWidgetItem(workspace.category_label),
+                QTableWidgetItem(provider),
+                QTableWidgetItem(bucket),
+                QTableWidgetItem(status),
+            ]
+            for column, item in enumerate(values):
+                self.channel_workspace_table.setItem(row, column, item)
+        self.channel_workspace_table.blockSignals(False)
+
+        if profiles and self.channel_workspace_table.currentRow() < 0:
+            self.channel_workspace_table.selectRow(0)
+        elif not profiles:
+            self.channel_workspace_status.setText(
+                "No channel profiles are registered yet. Connect a YouTube "
+                "channel in Settings first."
+            )
+
+    def load_selected_channel_workspace(self):
+        row = self.channel_workspace_table.currentRow()
+        if row < 0:
+            return
+        channel_item = self.channel_workspace_table.item(row, 0)
+        if channel_item is None:
+            return
+        profile_id = channel_item.data(Qt.ItemDataRole.UserRole)
+        if profile_id is None:
+            return
+
+        registry = ChannelWorkspaceRegistry(self.database.db_path)
+        workspace = registry.get_workspace(int(profile_id))
+        if workspace is None:
+            return
+
+        category_index = self.workspace_category_combo.findData(
+            workspace.category_key
+        )
+        if category_index >= 0:
+            self.workspace_category_combo.setCurrentIndex(category_index)
+        self.workspace_directory_input.setText(workspace.workspace_dir)
+
+        provider_index = self.workspace_provider_combo.findData(
+            workspace.storage_provider_key
+        )
+        self.workspace_provider_combo.setCurrentIndex(
+            provider_index if provider_index >= 0 else 0
+        )
+        self.workspace_bucket_input.setText(workspace.storage_bucket or "")
+        self.workspace_prefix_input.setText(workspace.storage_prefix)
+        self.workspace_credential_ref_input.setText(
+            workspace.storage_credential_ref or ""
+        )
+        self.channel_workspace_status.setText(
+            f"Editing workspace for {channel_item.text()}. "
+            "Storage credentials are not stored in this form."
+        )
+
+    def save_selected_channel_workspace(self):
+        row = self.channel_workspace_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(
+                self,
+                "No channel selected",
+                "Select a channel before saving its workspace.",
+            )
+            return
+        channel_item = self.channel_workspace_table.item(row, 0)
+        if channel_item is None:
+            return
+        profile_id = channel_item.data(Qt.ItemDataRole.UserRole)
+        if profile_id is None:
+            return
+
+        try:
+            workspace = ChannelWorkspaceRegistry(
+                self.database.db_path
+            ).update_workspace(
+                int(profile_id),
+                category_key=self.workspace_category_combo.currentData(),
+                workspace_dir=self.workspace_directory_input.text(),
+                storage_provider_key=self.workspace_provider_combo.currentData(),
+                storage_bucket=self.workspace_bucket_input.text(),
+                storage_prefix=self.workspace_prefix_input.text(),
+                storage_credential_ref=(
+                    self.workspace_credential_ref_input.text()
+                ),
+            )
+            self.refresh_channel_workspaces()
+            self.channel_workspace_status.setText(
+                f"Workspace saved. Category: {workspace.category_label}. "
+                "Cloud assignment saved; credentials and connection testing "
+                "are not yet active."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not save channel workspace",
+                str(error),
+            )
+
     def refresh_channel_profiles(self):
         try:
             profiles = ChannelProfileRegistry(
@@ -1574,6 +1829,7 @@ class YouTubeManagerWindow(QMainWindow):
             self.channel_profiles_status.setText(
                 f"{len(profiles)} channel profile(s) connected."
             )
+            self.refresh_channel_workspaces()
         except Exception as error:
             if hasattr(self, "channel_profiles_status"):
                 self.channel_profiles_status.setText(
