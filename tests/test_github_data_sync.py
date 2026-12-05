@@ -1,5 +1,6 @@
 """Tests for private-only GitHub data synchronization."""
 import base64
+import gzip
 import json
 import unittest
 
@@ -46,7 +47,7 @@ class GitHubDataSyncTests(unittest.TestCase):
 
     def test_private_repository_download_decodes_and_validates_payload(self):
         encoded = base64.b64encode(
-            json.dumps(valid_payload()).encode("utf-8")
+            gzip.compress(json.dumps(valid_payload()).encode("utf-8"), mtime=0)
         ).decode("ascii")
         session = FakeSession([
             FakeResponse(200, {"private": True}),
@@ -61,7 +62,7 @@ class GitHubDataSyncTests(unittest.TestCase):
             FakeResponse(200, {"private": True}),
             FakeResponse(404),
             FakeResponse(201, {
-                "content": {"path": "app-data/main_data.json", "sha": "file-sha"},
+                "content": {"path": "app-data/main_data.json.gz", "sha": "file-sha"},
                 "commit": {"sha": "commit-sha"},
             }),
         ])
@@ -70,7 +71,7 @@ class GitHubDataSyncTests(unittest.TestCase):
         self.assertEqual(result["sha"], "file-sha")
         put_call = session.calls[2]
         body = put_call[2]["json"]
-        decoded = json.loads(base64.b64decode(body["content"]))
+        decoded = json.loads(gzip.decompress(base64.b64decode(body["content"])))
         self.assertEqual(decoded["format"], DATA_FORMAT)
         self.assertNotIn("secret-token", body["content"])
 
