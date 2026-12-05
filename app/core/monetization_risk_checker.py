@@ -117,10 +117,10 @@ class MonetizationRiskChecker:
         levels = {finding.level for finding in findings}
         if RiskLevel.HIGH in levels:
             overall = RiskLevel.HIGH
-        elif RiskLevel.MEDIUM in levels:
-            overall = RiskLevel.MEDIUM
         elif RiskLevel.UNKNOWN in levels:
             overall = RiskLevel.UNKNOWN
+        elif RiskLevel.MEDIUM in levels:
+            overall = RiskLevel.MEDIUM
         else:
             overall = RiskLevel.LOW
 
