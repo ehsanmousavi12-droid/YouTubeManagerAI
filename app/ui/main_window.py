@@ -122,41 +122,129 @@ class YouTubeConnectionWorker(QThread):
 
 
 class GoogleAuthorizationDialog(QDialog):
+    """Small, authorization-only status window for Google's system-browser flow."""
+
     def __init__(self, worker, parent=None):
         super().__init__(parent)
         self.worker = worker
         self.completed = False
 
         self.setWindowTitle("Google Authorization")
-        self.setMinimumWidth(430)
+        self.setFixedSize(460, 270)
         self.setModal(False)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #181818;
+                color: #eeeeee;
+            }
+            QLabel#AuthTitle {
+                color: #ffffff;
+                font-size: 16pt;
+                font-weight: 600;
+            }
+            QLabel#AuthStatus {
+                color: #8fc7ff;
+                font-size: 10pt;
+                font-weight: 600;
+            }
+            QLabel#AuthMessage {
+                color: #bbbbbb;
+                font-size: 9pt;
+            }
+            QLabel#AuthSecurityNote {
+                color: #8fba9a;
+                font-size: 8pt;
+            }
+            QProgressBar {
+                background-color: #292929;
+                border: 0;
+                border-radius: 3px;
+                min-height: 5px;
+                max-height: 5px;
+            }
+            QProgressBar::chunk {
+                background-color: #2385cf;
+                border-radius: 3px;
+            }
+            QPushButton {
+                background-color: #333333;
+                color: #ffffff;
+                border: 1px solid #505050;
+                border-radius: 5px;
+                padding: 9px 16px;
+                min-width: 130px;
+            }
+            QPushButton:hover {
+                background-color: #414141;
+            }
+            QPushButton:disabled {
+                color: #888888;
+                background-color: #292929;
+            }
+        """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.setSpacing(14)
+        layout.setContentsMargins(26, 22, 26, 20)
+        layout.setSpacing(12)
+
+        heading_row = QHBoxLayout()
+        heading_row.setSpacing(10)
+
+        security_icon = QLabel("🔐")
+        security_icon.setFixedWidth(34)
+        security_icon.setStyleSheet("font-size: 23pt;")
+        heading_row.addWidget(security_icon)
 
         title = QLabel("Connect your Google Account")
-        title.setStyleSheet("font-size: 15pt; font-weight: 600;")
-        layout.addWidget(title)
+        title.setObjectName("AuthTitle")
+        title.setWordWrap(True)
+        heading_row.addWidget(title, 1)
+        layout.addLayout(heading_row)
+
+        self.status_label = QLabel("Waiting for Google sign-in")
+        self.status_label.setObjectName("AuthStatus")
+        layout.addWidget(self.status_label)
 
         self.message_label = QLabel(
-            "Your browser should open shortly. Complete Google sign-in "
-            "and permission approval there. Keep this window open while "
-            "authorization is in progress."
+            "YouTube Manager AI will open Google's secure sign-in page "
+            "in your default browser. Sign in and approve the requested "
+            "YouTube permissions, then return to this window."
         )
+        self.message_label.setObjectName("AuthMessage")
         self.message_label.setWordWrap(True)
-        self.message_label.setStyleSheet("color: #bbbbbb;")
         layout.addWidget(self.message_label)
 
-        self.cancel_button = QPushButton("Cancel Authorization")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setTextVisible(False)
+        layout.addWidget(self.progress_bar)
+
+        security_note = QLabel(
+            "Your Google password is entered on Google's page, not in this app."
+        )
+        security_note.setObjectName("AuthSecurityNote")
+        security_note.setWordWrap(True)
+        layout.addWidget(security_note)
+
+        layout.addStretch(1)
+
+        button_row = QHBoxLayout()
+        button_row.addStretch(1)
+        self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self.close)
-        layout.addWidget(self.cancel_button)
+        button_row.addWidget(self.cancel_button)
+        layout.addLayout(button_row)
 
     def closeEvent(self, event):
         if not self.completed:
+            self.status_label.setText("Cancelling authorization...")
             self.message_label.setText(
-                "Cancelling authorization. Please wait..."
+                "Please wait while the authorization request is stopped."
             )
+            self.progress_bar.setRange(0, 1)
+            self.progress_bar.setValue(1)
             self.cancel_button.setEnabled(False)
             self.worker.cancel()
         event.accept()
