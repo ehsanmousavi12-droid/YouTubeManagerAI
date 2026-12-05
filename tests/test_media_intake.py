@@ -1,0 +1,98 @@
+"""Tests for intake source validation, deduplication, and channel routing."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.channel_registry import ChannelRegistry
+from app.core.media_intake import MediaIntakeService
+
+
+class MediaIntakeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.db_path = self.root / "manager.db"
+        self.channels = ChannelRegistry(self.db_path)
+        self.channel = self.channels.register_channel(
+            "Animals", "UC_animals", "tokens/animals.json",
+            category_key="funny_animals", workspace_dir=self.root / "animals",
+        )
+        self.service = MediaIntakeService(self.db_path, self.channels)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_instagram_url_normalization_and_dedup(self):
+        first = self.service.register_instagram_url(
+            "https://www.instagram.com/reel/ABC123/?igsh=abc",
+            profile_id=self.channel.profile.profile_id,
+        )
+        second = self.service.register_instagram_url(
+            "https://instagram.com/reel/ABC123/",
+            profile_id=self.channel.profile.profile_id,
+        )
+        self.assertEqual(first.intake_id, second.intake_id)
+        self.assertEqual(first.status, "pending_download")
+        self.assertEqual(first.category_key, "funny_animals")
+
+    def test_rejects_non_instagram_and_unrecognized_paths(self):
+        with self.assertRaisesRegex(ValueError, "Only Instagram"):
+            self.service.register_instagram_url(
+                "https://example.com/reel/ABC", profile_id=self.channel.profile.profile_id,
+            )
+        with self.assertRaisesRegex(ValueError, "recognized"):
+            self.service.register_instagram_url(
+                "https://instagram.com/accounts/login/", profile_id=self.channel.profile.profile_id,
+            )
+
+    def test_local_file_is_copied_into_channel_incoming(self):
+        source = self.root / "clip.mp4"
+        source.write_bytes(b"test media bytes")
+        item = self.service.intake_local_file(source, profile_id=self.channel.profile.profile_id)
+        self.assertEqual(item.status, "received")
+        self.assertTrue(Path(item.media_path).is_file())
+        self.assertEqual(Path(item.media_path).parent.name, "incoming")
+        self.assertEqual(len(item.sha256), 64)
+
+    def test_local_intake_same_hash_is_idempotent(self):
+        source = self.root / "clip.mp4"
+        source.write_bytes(b"same bytes")
+        one = self.service.intake_local_file(source, profile_id=self.channel.profile.profile_id)
+        two = self.service.intake_local_file(source, profile_id=self.channel.profile.profile_id)
+        self.assertEqual(one.intake_id, two.intake_id)
+
+    def test_rejects_uncategorized_and_bad_extension(self):
+        uncategorized = self.channels.register_channel(
+            "Unassigned", "UC_unassigned", "tokens/unassigned.json",
+            category_key="uncategorized", workspace_dir=self.root / "unassigned",
+        )
+        source = self.root / "clip.mp4"
+        source.write_bytes(b"bytes")
+        with self.assertRaisesRegex(ValueError, "configured category"):
+            self.service.intake_local_file(source, profile_id=uncategorized.profile.profile_id)
+        bad = self.root / "notes.txt"
+        bad.write_text("text", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "extension"):
+            self.service.intake_local_file(bad, profile_id=self.channel.profile.profile_id)
+
+    def test_mark_downloaded_attaches_media_to_registered_url(self):
+        item = self.service.register_instagram_url(
+            "https://instagram.com/p/ABC987/", profile_id=self.channel.profile.profile_id,
+        )
+        downloaded = self.root / "downloaded.mp4"
+        downloaded.write_bytes(b"download result")
+        updated = self.service.mark_downloaded(item.intake_id, downloaded)
+        self.assertEqual(updated.status, "received")
+        self.assertTrue(Path(updated.media_path).exists())
+        self.assertEqual(updated.sha256, self.service._sha256_file(downloaded))
+
+    def test_category_must_match_channel_workspace(self):
+        with self.assertRaisesRegex(ValueError, "match"):
+            self.service.register_instagram_url(
+                "https://instagram.com/p/XYZ/", profile_id=self.channel.profile.profile_id,
+                category_key="memes",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
