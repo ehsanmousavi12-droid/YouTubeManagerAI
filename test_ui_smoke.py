@@ -38,7 +38,10 @@ def main():
         linked = database.create_queue_job_with_history(
             video_file="sample.mp4",
             title="Queue progress display test",
-            privacy="private"
+            description="Description copied from history",
+            category_id="27",
+            privacy="private",
+            tags=["alpha", "beta"]
         )
         database.update_upload(
             linked["upload_id"],
@@ -50,6 +53,34 @@ def main():
         assert (
             window.queue_page.queue_table.item(0, 3).text()
             == "42.5%"
+        )
+
+        window.refresh_history()
+        history_row = next(
+            row
+            for row in range(window.history_table.rowCount())
+            if window.history_table.item(row, 0).text()
+            == str(linked["upload_id"])
+        )
+        window.history_table.selectRow(history_row)
+        with patch("app.ui.main_window.QMessageBox.information"):
+            window.copy_history_button.click()
+
+        copied_details = app.clipboard().text()
+        assert "Description copied from history" in copied_details
+        assert "Category ID: 27" in copied_details
+        assert "Tags: alpha, beta" in copied_details
+        assert "Privacy: private" in copied_details
+
+        window.queue_page.refresh_button.click()
+        assert window.queue_page.refresh_button.text().endswith(
+            "Refreshing..."
+        )
+        assert not window.queue_page.refresh_button.isEnabled()
+        assert window.queue_page.refresh_animation_finish_timer.isActive()
+        assert (
+            window.queue_page.refresh_animation_finish_timer.interval()
+            == 2000
         )
 
         with patch("app.ui.main_window.QMessageBox.information"):
@@ -87,6 +118,8 @@ def main():
 
         window.refresh_timer.stop()
         window.queue_page.refresh_timer.stop()
+        window.queue_page.refresh_animation_timer.stop()
+        window.queue_page.refresh_animation_finish_timer.stop()
         window.close()
 
     app.processEvents()
@@ -95,6 +128,8 @@ def main():
     print("PASS: Settings can create a verified backup of the isolated test database.")
     print("PASS: Database restore requires confirmation and creates a safety backup.")
     print("PASS: Queue progress displays the linked history value.")
+    print("PASS: History copies all available upload and linked queue metadata.")
+    print("PASS: Manual queue refresh shows a two-second animated state.")
     print("PASS: Queue exposes the guarded safe-retry action.")
 
 
