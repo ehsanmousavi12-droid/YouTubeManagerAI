@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.database.database import Database
+from app.core.youtube_uploader import open_google_authorization_browser
 from app.ui.main_window import (
     GoogleAuthorizationDialog,
     YouTubeConnectionWorker,
@@ -16,6 +17,20 @@ from app.ui.main_window import (
 
 def main():
     app = QApplication.instance() or QApplication([])
+
+    with patch(
+        "app.core.youtube_uploader.find_chrome_executable",
+        return_value=r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    ), patch("app.core.youtube_uploader.subprocess.Popen") as chrome_launch:
+        authorization_url = "https://accounts.google.com/o/oauth2/auth?client_id=test"
+        open_google_authorization_browser(authorization_url)
+        command = chrome_launch.call_args.args[0]
+        assert command[1] == "--new-window"
+        assert command[2] == "--window-size=760,850"
+        assert command[3] == authorization_url
+        assert "--app" not in command
+        assert not any(arg.startswith("--user-data-dir") for arg in command)
+        assert chrome_launch.call_args.kwargs["close_fds"] is True
 
     with tempfile.TemporaryDirectory() as temp_dir:
         database = Database(
@@ -31,7 +46,7 @@ def main():
         assert auth_dialog.status_label.text() == (
             "Waiting for Google sign-in"
         )
-        assert "default browser" in auth_dialog.message_label.text()
+        assert "compact Google Chrome window" in auth_dialog.message_label.text()
         assert auth_dialog.progress_bar.minimum() == 0
         assert auth_dialog.progress_bar.maximum() == 0
         assert auth_dialog.cancel_button.text() == "Cancel"
