@@ -1,6 +1,8 @@
 
+import json
 import threading
 import uuid
+from datetime import datetime, timezone
 
 from app.database.database import Database
 from app.core.upload_service import UploadService
@@ -223,12 +225,15 @@ class PersistentUploadQueue:
                     "Cannot retry while queue is running."
                 )
 
-        from datetime import datetime, timezone
-        import json
-
         now = datetime.now(timezone.utc).isoformat()
 
-        with self.database.connect() as db:
+        with self.lock:
+            if self.processing:
+                raise RuntimeError(
+                    "Cannot retry while queue is running."
+                )
+
+            with self.database.connect() as db:
             db.execute("BEGIN IMMEDIATE")
 
             record = db.execute("""
