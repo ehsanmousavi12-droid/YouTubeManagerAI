@@ -67,7 +67,7 @@ class ChannelWorkspaceRegistryTests(unittest.TestCase):
 
     def test_channels_can_have_different_storage_assignments(self):
         second = self.profiles.register(
-            "History", "UC_history", "tokens/history.json"
+            "Movie Scenes", "UC_movie_scenes", "tokens/movie-scenes.json"
         )
         first_workspace = self.workspace_registry.update_workspace(
             self.profile.profile_id,
@@ -78,10 +78,10 @@ class ChannelWorkspaceRegistryTests(unittest.TestCase):
         )
         second_workspace = self.workspace_registry.update_workspace(
             second.profile_id,
-            category_key="history",
-            workspace_dir="channels/history",
+            category_key="movie_scenes",
+            workspace_dir="channels/movie-scenes",
             storage_provider_key="oracle_cloud",
-            storage_bucket="history",
+            storage_bucket="movie-scenes",
         )
         self.assertNotEqual(
             first_workspace.storage_provider_key,
@@ -111,8 +111,8 @@ class ChannelWorkspaceRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bucket or container"):
             self.workspace_registry.update_workspace(
                 self.profile.profile_id,
-                category_key="history",
-                workspace_dir="channels/history",
+                category_key="movie_scenes",
+                workspace_dir="channels/movie-scenes",
                 storage_provider_key="cloudflare_r2",
             )
 
@@ -120,10 +120,10 @@ class ChannelWorkspaceRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsafe path segment"):
             self.workspace_registry.update_workspace(
                 self.profile.profile_id,
-                category_key="history",
-                workspace_dir="channels/history",
+                category_key="movie_scenes",
+                workspace_dir="channels/movie-scenes",
                 storage_provider_key="cloudflare_r2",
-                storage_bucket="history",
+                storage_bucket="movie-scenes",
                 storage_prefix="media/../private",
             )
 
