@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.database.database import Database
 from app.ui.main_window import YouTubeManagerWindow
@@ -59,6 +59,31 @@ def main():
         backups = os.listdir(backup_directory)
         assert len(backups) == 1
         assert backups[0].endswith(".sqlite3")
+        assert window.restore_button.text() == "Restore Database Backup"
+
+        restore_source = os.path.join(temp_dir, "restore-source.db")
+        source_database = Database(db_path=restore_source)
+        source_database.create_queue_job(
+            video_file="restored.mp4",
+            title="Restored UI smoke test record"
+        )
+
+        with patch(
+            "app.ui.main_window.QFileDialog.getOpenFileName",
+            return_value=(restore_source, "SQLite Database (*.db)")
+        ), patch(
+            "app.ui.main_window.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes
+        ), patch(
+            "app.ui.main_window.QMessageBox.information"
+        ):
+            window.restore_button.click()
+
+        restored_jobs = database.get_all_queue_jobs()
+        assert len(restored_jobs) == 1
+        assert restored_jobs[0]["title"] == "Restored UI smoke test record"
+        assert os.path.isfile(restore_source)
+        assert len(os.listdir(backup_directory)) == 2
 
         window.refresh_timer.stop()
         window.queue_page.refresh_timer.stop()
@@ -68,6 +93,7 @@ def main():
     print("PASS: Main window and all five pages initialize with an isolated database.")
     print("PASS: Dashboard, queue, and history refresh without production data.")
     print("PASS: Settings can create a verified backup of the isolated test database.")
+    print("PASS: Database restore requires confirmation and creates a safety backup.")
     print("PASS: Queue progress displays the linked history value.")
     print("PASS: Queue exposes the guarded safe-retry action.")
 
