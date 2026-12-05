@@ -1,0 +1,201 @@
+"""Tests for channel media libraries and durable cloud sync."""
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.channel_media_library import ChannelMediaLibrary
+
+
+class FakeStorage:
+    def __init__(self, fail=False, bad_checksum=False):
+        self.fail = fail
+        self.bad_checksum = bad_checksum
+        self.uploads = []
+
+    def upload_file(self, local_path, object_key):
+        if self.fail:
+            raise RuntimeError("temporary network failure")
+        self.uploads.append((str(local_path), object_key))
+
+    def verify_object(self, object_key, *, expected_sha256, expected_size):
+        if self.bad_checksum:
+            raise RuntimeError("remote checksum mismatch")
+        return True
+
+
+class ChannelMediaLibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.library = ChannelMediaLibrary(
+            self.root / "manager.db",
+            self.root / "channels",
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_source(self, name="clip.mp4", payload=b"video payload"):
+        path = self.root / name
+        path.write_bytes(payload)
+        return path
+
+    def test_workspace_has_independent_channel_library_folders(self):
+        first = self.library.ensure_workspace(
+            1, channel_id="UC_animals", display_name="Funny Animals"
+        )
+        second = self.library.ensure_workspace(
+            2, channel_id="UC_memes", display_name="Meme Channel"
+        )
+        for name in (
+            "videos", "thumbnails", "subtitles", "project_files",
+            "incoming", "approved", "uploaded", "archive",
+        ):
+            self.assertTrue(Path(first[name]).is_dir())
+            self.assertTrue(Path(second[name]).is_dir())
+        self.assertNotEqual(first["root"], second["root"])
+
+    def test_add_media_copies_and_verifies_content(self):
+        source = self.make_source()
+        item = self.library.add_media(
+            1, source, channel_id="UC_animals", sync_eligible=True
+        )
+        stored = Path(item.library_path)
+        self.assertTrue(stored.is_file())
+        self.assertEqual(stored.read_bytes(), source.read_bytes())
+        self.assertEqual(item.sha256, hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertTrue(item.sync_eligible)
+        self.assertEqual(stored.parent.name, "videos")
+
+    def test_same_content_is_deduplicated_within_channel(self):
+        first_source = self.make_source("first.mp4", b"same content")
+        second_source = self.make_source("second.mp4", b"same content")
+        first = self.library.add_media(1, first_source)
+        second = self.library.add_media(1, second_source)
+        self.assertEqual(first.item_id, second.item_id)
+        self.assertEqual(len(self.library.list_items(1)), 1)
+
+    def test_same_content_is_kept_separately_for_different_channels(self):
+        source = self.make_source()
+        first = self.library.add_media(1, source)
+        second = self.library.add_media(2, source)
+        self.assertNotEqual(first.item_id, second.item_id)
+        self.assertNotEqual(first.library_path, second.library_path)
+
+    def test_invalid_media_kind_and_missing_source_are_rejected(self):
+        source = self.make_source()
+        with self.assertRaisesRegex(ValueError, "Unsupported library"):
+            self.library.add_media(1, source, media_kind="../escape")
+        with self.assertRaises(FileNotFoundError):
+            self.library.add_media(1, self.root / "missing.mp4")
+
+    def test_cloud_sync_requires_explicit_opt_in_or_manual_request(self):
+        source = self.make_source()
+        item = self.library.add_media(1, source, sync_eligible=True)
+        with self.assertRaisesRegex(PermissionError, "explicit sync request"):
+            self.library.enqueue_sync(
+                item.item_id,
+                provider_key="cloudflare_r2",
+                bucket="media",
+            )
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="cloudflare_r2",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        self.assertEqual(job.status, "queued")
+
+    def test_cloud_sync_requires_item_eligibility(self):
+        source = self.make_source()
+        item = self.library.add_media(1, source, sync_eligible=False)
+        with self.assertRaisesRegex(PermissionError, "not been approved"):
+            self.library.enqueue_sync(
+                item.item_id,
+                provider_key="cloudflare_r2",
+                bucket="media",
+                explicitly_requested=True,
+            )
+
+    def test_telegram_and_youtube_are_rejected_for_persistent_sync(self):
+        source = self.make_source()
+        item = self.library.add_media(1, source, sync_eligible=True)
+        for provider in ("telegram", "youtube"):
+            with self.assertRaisesRegex(ValueError, "not approved"):
+                self.library.enqueue_sync(
+                    item.item_id,
+                    provider_key=provider,
+                    bucket="media",
+                    explicitly_requested=True,
+                )
+
+    def test_sync_job_uploads_and_marks_verified_success(self):
+        source = self.make_source()
+        item = self.library.add_media(1, source, sync_eligible=True)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="cloudflare_r2",
+            bucket="media",
+            object_prefix="production",
+            explicitly_requested=True,
+        )
+        storage = FakeStorage()
+        result = self.library.process_sync_job(job.job_id, storage)
+        self.assertEqual(result.status, "synced")
+        self.assertEqual(result.attempts, 1)
+        self.assertEqual(len(storage.uploads), 1)
+        self.assertIn("production/channels/1/videos/", result.object_key)
+
+    def test_failed_sync_is_persisted_and_can_be_retried(self):
+        source = self.make_source()
+        item = self.library.add_media(1, source, sync_eligible=True)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="backblaze_b2",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        failed = self.library.process_sync_job(job.job_id, FakeStorage(fail=True))
+        self.assertEqual(failed.status, "failed")
+        self.assertIn("temporary network failure", failed.error)
+        queued = self.library.retry_failed_sync(job.job_id)
+        self.assertEqual(queued.status, "queued")
+        success = self.library.process_sync_job(job.job_id, FakeStorage())
+        self.assertEqual(success.status, "synced")
+        self.assertEqual(success.attempts, 2)
+
+    def test_sync_rejects_modified_library_file(self):
+        source = self.make_source()
+        item = self.library.add_media(1, source, sync_eligible=True)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="oracle_cloud",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        Path(item.library_path).write_bytes(b"tampered")
+        storage = FakeStorage()
+        failed = self.library.process_sync_job(job.job_id, storage)
+        self.assertEqual(failed.status, "failed")
+        self.assertIn("changed", failed.error)
+        self.assertEqual(storage.uploads, [])
+
+    def test_sync_rejects_remote_integrity_failure(self):
+        source = self.make_source()
+        item = self.library.add_media(1, source, sync_eligible=True)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="google_cloud",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        failed = self.library.process_sync_job(
+            job.job_id, FakeStorage(bad_checksum=True)
+        )
+        self.assertEqual(failed.status, "failed")
+        self.assertIn("checksum mismatch", failed.error)
+
+
+if __name__ == "__main__":
+    unittest.main()
