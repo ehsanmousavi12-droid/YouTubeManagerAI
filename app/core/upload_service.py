@@ -36,6 +36,7 @@ class UploadService:
         category_id="22",
         privacy="private",
         tags=None,
+        channel_id=None,
     ):
         """Create a durable queue job and history record without uploading."""
         import os
@@ -47,7 +48,18 @@ class UploadService:
         if privacy not in ("private", "unlisted", "public"):
             raise ValueError("Invalid privacy setting.")
 
-        channel = self.uploader.get_channel()
+        selected_channel_id = channel_id
+        if selected_channel_id:
+            from app.core.channel_profiles import ChannelProfileRegistry
+            profile = ChannelProfileRegistry(
+                self.database.db_path
+            ).get_by_channel_id(selected_channel_id)
+            if profile is None or not profile.enabled:
+                raise ValueError("Selected YouTube channel is not connected or enabled.")
+        else:
+            channel = self.uploader.get_channel()
+            selected_channel_id = channel["id"]
+
         return self.database.create_queue_job_with_history(
             video_file=video_file,
             title=title.strip(),
@@ -55,7 +67,7 @@ class UploadService:
             category_id=category_id,
             privacy=privacy,
             tags=tags,
-            channel_id=channel["id"],
+            channel_id=selected_channel_id,
         )
 
     def _run_upload_preflight(self, video_file):
@@ -174,11 +186,27 @@ class UploadService:
         tags=None,
         progress_callback=None,
         job_id=None,
-        owner_id=None
+        owner_id=None,
+        channel_id=None
     ):
 
         if job_id is None:
-            channel = self.uploader.get_channel()
+            selected_channel_id = channel_id
+            if selected_channel_id:
+                from app.core.channel_profiles import ChannelProfileRegistry
+                from app.core.youtube_uploader import YouTubeUploader
+                profile = ChannelProfileRegistry(
+                    self.database.db_path
+                ).get_by_channel_id(selected_channel_id)
+                if profile is None or not profile.enabled:
+                    raise ValueError("Selected YouTube channel is not connected or enabled.")
+                self.uploader = YouTubeUploader(token_file=profile.token_file)
+                channel = self.uploader.get_channel()
+                if channel["id"] != selected_channel_id:
+                    raise RuntimeError("OAuth token does not match the selected YouTube channel.")
+            else:
+                channel = self.uploader.get_channel()
+                selected_channel_id = channel["id"]
 
             created = self.database.create_queue_job_with_history(
                 video_file=video_file,
@@ -187,7 +215,7 @@ class UploadService:
                 category_id=category_id,
                 privacy=privacy,
                 tags=tags,
-                channel_id=channel["id"]
+                channel_id=selected_channel_id
             )
 
             job_id = created["job_id"]
@@ -217,13 +245,35 @@ class UploadService:
                 "A queue worker owner ID is required."
             )
 
-        channel = self.uploader.get_channel()
-        channel_id = channel["id"]
-
         queue_job = self.database.get_queue_job(job_id)
 
         if queue_job is None:
             raise ValueError("Queue job not found.")
+
+        selected_channel_id = queue_job.get("channel_id")
+        if selected_channel_id:
+            from app.core.channel_profiles import ChannelProfileRegistry
+            profile = ChannelProfileRegistry(
+                self.database.db_path
+            ).get_by_channel_id(selected_channel_id)
+            if profile is not None:
+                if not profile.enabled:
+                    raise RuntimeError("The YouTube channel profile is disabled.")
+                from app.core.youtube_uploader import YouTubeUploader
+                from app.core.resumable_youtube_uploader import ResumableYouTubeUploader
+                from app.database.upload_session_store import UploadSessionStore
+                self.uploader = YouTubeUploader(token_file=profile.token_file)
+                self.resumable_uploader = ResumableYouTubeUploader(
+                    token_file=profile.token_file,
+                    session_store=UploadSessionStore(database=self.database),
+                )
+
+        channel = self.uploader.get_channel()
+        channel_id = channel["id"]
+        if selected_channel_id and channel_id != selected_channel_id:
+            raise RuntimeError(
+                "The connected OAuth token does not match the queue job's channel."
+            )
 
         if (
             queue_job["status"] != "uploading"
