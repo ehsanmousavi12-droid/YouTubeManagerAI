@@ -59,6 +59,7 @@ from app.core.channel_workspaces import (
 from app.core.app_paths import get_data_directory, get_oauth_token_path
 from app.core.youtube_channel_manager import YouTubeChannelManager
 from app.core.s3_storage import S3CompatibleStorageClient, S3StorageConfig
+from app.ui.monetization_review_dialog import MonetizationReviewDialog
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -68,24 +69,10 @@ class UploadWorker(QThread):
     upload_finished = Signal(object)
     upload_failed = Signal(str)
 
-    def __init__(
-        self,
-        video_file,
-        title,
-        description,
-        category_id,
-        privacy,
-        tags,
-        channel_id=None,
-    ):
+    def __init__(self, database_path, job_id):
         super().__init__()
-        self.video_file = video_file
-        self.title = title
-        self.description = description
-        self.category_id = category_id
-        self.privacy = privacy
-        self.tags = tags
-        self.channel_id = channel_id
+        self.database_path = database_path
+        self.job_id = int(job_id)
         self.cancel_event = threading.Event()
 
     def cancel(self):
@@ -96,22 +83,19 @@ class UploadWorker(QThread):
 
     def run(self):
         try:
-            service = UploadService()
-
-            result = service.upload(
-                video_file=self.video_file,
-                title=self.title,
-                description=self.description,
-                category_id=self.category_id,
-                privacy=self.privacy,
-                tags=self.tags,
-                progress_callback=self.report_progress,
-                channel_id=self.channel_id,
+            database = Database(self.database_path)
+            service = UploadService(database=database)
+            queue = PersistentUploadQueue(
+                upload_service=service,
+                database=database,
                 cancel_event=self.cancel_event,
             )
-
+            result = queue.process_job(
+                self.job_id,
+                progress_callback=self.report_progress,
+                cancel_event=self.cancel_event,
+            )
             self.upload_finished.emit(result)
-
         except Exception as error:
             self.upload_failed.emit(str(error))
 
@@ -145,6 +129,23 @@ class QueueProcessingWorker(QThread):
                     break
                 job_id = int(entry["queue_job_id"])
                 try:
+                    job = database.get_queue_job(job_id)
+                    if job is None:
+                        raise ValueError("Queue job not found.")
+                    if job.get("monetization_review_status", "pending") not in {
+                        "cleared", "approved"
+                    }:
+                        outcomes.append({
+                            "job_id": job_id,
+                            "success": False,
+                            "skipped": True,
+                            "error": (
+                                "Waiting for monetization review; scheduled job "
+                                "was not dispatched."
+                            ),
+                        })
+                        continue
+
                     result = queue.process_job(job_id)
                     schedule_id = entry.get("schedule_id")
                     if schedule_id is not None:
@@ -156,7 +157,14 @@ class QueueProcessingWorker(QThread):
                     })
                 except Exception as error:
                     schedule_id = entry.get("schedule_id")
-                    if schedule_id is not None:
+                    monetization_block = (
+                        isinstance(error, PermissionError)
+                        and (
+                            "Monetization review" in str(error)
+                            or "rejected during monetization review" in str(error)
+                        )
+                    )
+                    if schedule_id is not None and not monetization_block:
                         try:
                             schedules.set_status(
                                 schedule_id,
@@ -164,11 +172,12 @@ class QueueProcessingWorker(QThread):
                             )
                         except Exception as status_error:
                             error.add_note(
-                                f"Could not mark schedule as failed: {status_error}"
+                                f"Could not update schedule status: {status_error}"
                             )
                     outcomes.append({
                         "job_id": job_id,
                         "success": False,
+                        "skipped": monetization_block,
                         "error": str(error),
                     })
         except Exception as error:
@@ -795,24 +804,15 @@ class YouTubeManagerWindow(QMainWindow):
             )
             return
 
-        if not self.selected_video_file:
+        if not self.selected_video_file or not os.path.isfile(self.selected_video_file):
             QMessageBox.warning(
                 self,
-                "No Video Selected",
-                "Please select a video file first.",
-            )
-            return
-
-        if not os.path.isfile(self.selected_video_file):
-            QMessageBox.warning(
-                self,
-                "File Not Found",
-                "The selected video file no longer exists.",
+                "Video unavailable",
+                "Select an existing video file first.",
             )
             return
 
         title = self.title_input.text().strip()
-
         if not title:
             QMessageBox.warning(
                 self,
@@ -825,15 +825,15 @@ class YouTubeManagerWindow(QMainWindow):
             self,
             "Confirm Upload",
             (
-                f"Upload this video to YouTube?\n\n"
+                f"Prepare this video for YouTube upload?\n\n"
                 f"Title: {title}\n"
-                f"Privacy: {self.privacy_combo.currentText()}"
+                f"Privacy: {self.privacy_combo.currentText()}\n\n"
+                "A monetization-risk review is required before any upload."
             ),
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-
         if confirmation != QMessageBox.StandardButton.Yes:
             return
 
@@ -843,24 +843,64 @@ class YouTubeManagerWindow(QMainWindow):
             if tag.strip()
         ]
 
+        try:
+            created = UploadService(database=self.database).enqueue(
+                video_file=self.selected_video_file,
+                title=title,
+                description=self.description_input.toPlainText(),
+                category_id=self.category_combo.currentData(),
+                privacy=self.privacy_combo.currentData(),
+                tags=tags,
+                channel_id=self.channel_combo.currentData(),
+            )
+            self.refresh_queue()
+            self.refresh_history()
+            review_status = self.review_monetization_job(
+                created["job_id"],
+                show_message=False,
+            )
+            if review_status not in {"cleared", "approved"}:
+                self.upload_status_label.setText(
+                    "Upload blocked until monetization review is completed."
+                )
+                if review_status == "rejected":
+                    QMessageBox.information(
+                        self, "Video rejected",
+                        "The video remains blocked from upload.",
+                    )
+                else:
+                    QMessageBox.information(
+                        self, "Review not completed",
+                        "The video is saved in the queue and cannot upload "
+                        "until its monetization review is completed.",
+                    )
+                return
+
+            self.start_queue_job_upload(created["job_id"])
+        except Exception as error:
+            QMessageBox.critical(self, "Could not start upload", str(error))
+
+    def start_queue_job_upload(self, job_id):
+        if self.upload_worker is not None:
+            QMessageBox.warning(
+                self,
+                "Upload in Progress",
+                "An upload is already running.",
+            )
+            return
+
         self.start_upload_button.setEnabled(False)
         self.cancel_upload_button.setEnabled(True)
         self.browse_button.setEnabled(False)
         self.upload_progress.setValue(0)
         self.upload_status_label.setText(
-            "Connecting to YouTube and starting upload..."
+            f"Monetization review passed. Starting queue job {job_id}..."
         )
 
         self.upload_worker = UploadWorker(
-            video_file=self.selected_video_file,
-            title=title,
-            description=self.description_input.toPlainText(),
-            category_id=self.category_combo.currentData(),
-            privacy=self.privacy_combo.currentData(),
-            tags=tags,
-            channel_id=self.channel_combo.currentData(),
+            database_path=self.database.db_path,
+            job_id=job_id,
         )
-
         self.upload_worker.progress_changed.connect(
             self.update_upload_progress
         )
@@ -873,7 +913,6 @@ class YouTubeManagerWindow(QMainWindow):
         self.upload_worker.finished.connect(
             self.upload_worker_finished
         )
-
         self.upload_worker.start()
 
     def cancel_current_upload(self):
@@ -1010,11 +1049,21 @@ class YouTubeManagerWindow(QMainWindow):
         description.setStyleSheet("color: #999999;")
         layout.addWidget(description)
 
+        review_layout = QHBoxLayout()
+        self.review_monetization_button = QPushButton("Review Monetization Risk")
+        self.review_monetization_button.setObjectName("PrimaryButton")
+        self.review_monetization_button.clicked.connect(
+            self.review_selected_queue_job
+        )
+        review_layout.addWidget(self.review_monetization_button)
+        review_layout.addStretch()
+        layout.addLayout(review_layout)
+
         self.queue_table = QTableWidget()
-        self.queue_table.setColumnCount(8)
+        self.queue_table.setColumnCount(10)
         self.queue_table.setHorizontalHeaderLabels([
-            "Job ID", "Video Title", "Category", "Status", "Channel ID",
-            "Source File", "Updated", "Error",
+            "Job ID", "Video Title", "Category", "Status", "Risk",
+            "Review", "Channel ID", "Source File", "Updated", "Error",
         ])
         self.queue_table.setAlternatingRowColors(True)
         self.queue_table.setEditTriggers(
@@ -1027,8 +1076,8 @@ class YouTubeManagerWindow(QMainWindow):
         header = self.queue_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(9, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.queue_table)
 
         schedule_header = QHBoxLayout()
@@ -1139,12 +1188,23 @@ class YouTubeManagerWindow(QMainWindow):
         try:
             jobs = self.database.get_all_queue_jobs(limit=10000)
             self.queue_table.setRowCount(len(jobs))
+            review_labels = {
+                "pending": "Pending Review",
+                "cleared": "Cleared",
+                "approved": "Approved",
+                "rejected": "Rejected",
+            }
             for row_index, job in enumerate(jobs):
                 values = [
                     str(job.get("id", "")),
                     str(job.get("title", "")),
                     CATEGORY_LABELS.get(job.get("category_key"), "Uncategorized"),
                     str(job.get("status", "")),
+                    str(job.get("monetization_risk_level", "unknown")).upper(),
+                    review_labels.get(
+                        job.get("monetization_review_status", "pending"),
+                        "Pending Review",
+                    ),
                     str(job.get("channel_id") or "Default"),
                     str(job.get("video_file", "")),
                     str(job.get("updated_at", "")),
@@ -1200,6 +1260,64 @@ class YouTubeManagerWindow(QMainWindow):
         finally:
             self.add_to_queue_button.setEnabled(True)
 
+    def review_monetization_job(self, job_id, show_message=True):
+        job = self.database.get_queue_job(int(job_id))
+        if job is None:
+            QMessageBox.warning(self, "Queue job not found", "The selected job no longer exists.")
+            return None
+        if job.get("status") != "queued":
+            QMessageBox.warning(
+                self,
+                "Job cannot be reviewed",
+                "Only jobs that have not started uploading can be reviewed.",
+            )
+            return None
+
+        dialog = MonetizationReviewDialog(job, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.review_result:
+            return None
+
+        result = dialog.review_result
+        try:
+            saved = self.database.save_monetization_review(
+                job_id=int(job_id),
+                risk_level=result["risk_level"],
+                report=result["report"],
+                inputs=result["inputs"],
+                review_status=result["review_status"],
+                notes=result.get("notes", ""),
+            )
+            self.refresh_queue()
+            self.refresh_dashboard()
+            status = saved["monetization_review_status"]
+            if show_message:
+                if status == "approved":
+                    message = "High/unknown risk was explicitly approved. The job is now eligible for upload."
+                elif status == "cleared":
+                    message = "The assessment is low/medium risk. The job is cleared for upload."
+                else:
+                    message = "The video was rejected and remains blocked from upload."
+                QMessageBox.information(self, "Monetization review saved", message)
+            return status
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Could not save monetization review", str(error)
+            )
+            return None
+
+    def review_selected_queue_job(self):
+        selected_rows = self.queue_table.selectionModel().selectedRows()
+        if not selected_rows:
+            QMessageBox.warning(
+                self, "Select a queue job",
+                "Select a video to review its monetization risk.",
+            )
+            return
+        job_id_item = self.queue_table.item(selected_rows[0].row(), 0)
+        if job_id_item is None:
+            return
+        self.review_monetization_job(int(job_id_item.text()))
+
     def process_selected_queue_job(self):
         if self.queue_worker is not None:
             QMessageBox.warning(self, "Queue busy", "A queue-processing task is already running.")
@@ -1210,19 +1328,32 @@ class YouTubeManagerWindow(QMainWindow):
             return
         row = selected_rows[0].row()
         job_id_item = self.queue_table.item(row, 0)
-        status_item = self.queue_table.item(row, 2)
+        status_item = self.queue_table.item(row, 3)
         if job_id_item is None or status_item is None or status_item.text() != "queued":
             QMessageBox.warning(self, "Job is not queued", "Only queued jobs can be uploaded.")
             return
+
+        job_id = int(job_id_item.text())
+        job = self.database.get_queue_job(job_id)
+        review_status = job.get("monetization_review_status", "pending")
+        if review_status not in {"cleared", "approved"}:
+            QMessageBox.warning(
+                self,
+                "Monetization review required",
+                "This video cannot upload until its monetization review is "
+                "completed and, for high/unknown risk, explicitly approved.",
+            )
+            return
+
         pending = ScheduledPublicationRepository(self.database.db_path).list_pending()
-        if any(int(item["queue_job_id"]) == int(job_id_item.text()) for item in pending):
+        if any(int(item["queue_job_id"]) == job_id for item in pending):
             QMessageBox.warning(
                 self,
                 "Job has a schedule",
                 "This job has a pending schedule. Use Process Due Schedules when its time arrives.",
             )
             return
-        self.start_queue_processing([{"queue_job_id": int(job_id_item.text())}])
+        self.start_queue_processing([{"queue_job_id": job_id}])
 
     def process_due_scheduled_jobs(self):
         if self.queue_worker is not None:
@@ -1237,9 +1368,35 @@ class YouTubeManagerWindow(QMainWindow):
                 "There are no scheduled publications due yet.",
             )
             return
+
+        eligible = []
+        waiting_for_review = []
+        for item in due:
+            job = self.database.get_queue_job(int(item["queue_job_id"]))
+            if (
+                job is None
+                or job.get("status") != "queued"
+                or job.get("monetization_review_status", "pending")
+                not in {"cleared", "approved"}
+            ):
+                waiting_for_review.append(item)
+                continue
+            eligible.append(item)
+
+        if waiting_for_review:
+            QMessageBox.warning(
+                self,
+                "Scheduled jobs waiting for review",
+                f"{len(waiting_for_review)} due scheduled job(s) were not dispatched "
+                "because monetization review is incomplete or rejected. Their "
+                "schedules remain pending.",
+            )
+        if not eligible:
+            return
+
         jobs = [
             {"queue_job_id": item["queue_job_id"], "schedule_id": item["schedule_id"]}
-            for item in due
+            for item in eligible
         ]
         self.start_queue_processing(jobs)
 
@@ -1263,6 +1420,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.refresh_dashboard()
         self.refresh_schedules()
         succeeded = [item for item in outcomes if item["success"]]
+        skipped = [item for item in outcomes if item.get("skipped")]
         cancelled = [
             item for item in outcomes
             if not item["success"]
@@ -1270,13 +1428,19 @@ class YouTubeManagerWindow(QMainWindow):
         ]
         failed = [
             item for item in outcomes
-            if not item["success"] and item not in cancelled
+            if not item["success"] and item not in cancelled and item not in skipped
         ]
         summary = (
             f"Completed: {len(succeeded)}\n"
+            f"Skipped (review required): {len(skipped)}\n"
             f"Cancelled: {len(cancelled)}\n"
             f"Failed: {len(failed)}"
         )
+        if skipped:
+            summary += (
+                "\n\nSome jobs remain scheduled and pending until their "
+                "monetization reviews are completed."
+            )
         if cancelled:
             summary += (
                 "\n\nCancelled uploads retain their resumable sessions "
@@ -1287,7 +1451,7 @@ class YouTubeManagerWindow(QMainWindow):
                 f"Job {item['job_id']}: {item['error']}" for item in failed
             )
             QMessageBox.warning(self, "Queue processing finished", summary)
-        elif cancelled:
+        elif cancelled or skipped:
             QMessageBox.information(self, "Queue processing stopped", summary)
         else:
             QMessageBox.information(self, "Queue processing finished", summary)
@@ -1369,13 +1533,22 @@ class YouTubeManagerWindow(QMainWindow):
 
         row = selected_rows[0].row()
         job_id_item = self.queue_table.item(row, 0)
-        status_item = self.queue_table.item(row, 2)
+        status_item = self.queue_table.item(row, 3)
         if job_id_item is None or status_item is None:
             return
         if status_item.text() != "queued":
             QMessageBox.warning(
                 self, "Job is not queued",
                 "Only jobs with queued status can be scheduled.",
+            )
+            return
+        job_id = int(job_id_item.text())
+        job = self.database.get_queue_job(job_id)
+        if job.get("monetization_review_status", "pending") not in {"cleared", "approved"}:
+            QMessageBox.warning(
+                self,
+                "Monetization review required",
+                "Complete the monetization review before scheduling this video.",
             )
             return
 
