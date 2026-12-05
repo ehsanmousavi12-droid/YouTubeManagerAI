@@ -945,7 +945,7 @@ class YouTubeManagerWindow(QMainWindow):
 
     def copy_table_to_clipboard(self, table, label):
         buffer = io.StringIO()
-        writer = csv.writer(buffer, delimiter="\\t", lineterminator="\\n")
+        writer = csv.writer(buffer, delimiter="\t", lineterminator="\n")
         headers = [
             table.horizontalHeaderItem(column).text()
             for column in range(table.columnCount())
@@ -987,11 +987,11 @@ class YouTubeManagerWindow(QMainWindow):
                     ])
             QMessageBox.information(
                 self, "Export completed",
-                f"List exported successfully:\\n{target_path}"
+                f"List exported successfully:\n{target_path}"
             )
         except Exception as error:
             QMessageBox.critical(
-                self, "Export failed", f"Could not export list:\\n{error}"
+                self, "Export failed", f"Could not export list:\n{error}"
             )
 
     def refresh_queue(self):
