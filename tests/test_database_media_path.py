@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from app.core.monetization_risk_checker import MonetizationRiskChecker
 from app.database.database import Database
 
 
@@ -15,6 +16,41 @@ class DatabaseMediaPathTests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
+    def approve_low_risk_job(self, job_id):
+        inputs = {
+            "footage_source": "original",
+            "has_transformative_commentary": False,
+            "music_rights_confirmed": True,
+            "reused_content": False,
+            "synthetic_media_disclosure_needed": False,
+            "known_policy_sensitive_topic": False,
+        }
+        report = MonetizationRiskChecker().evaluate(
+            title="Test video",
+            description="",
+            **inputs,
+        )
+        report_data = {
+            "overall_level": report.overall_level.value,
+            "findings": [
+                {
+                    "key": item.key,
+                    "level": item.level.value,
+                    "message": item.message,
+                    "recommendation": item.recommendation,
+                }
+                for item in report.findings
+            ],
+            "disclaimer": report.disclaimer,
+        }
+        self.database.save_monetization_review(
+            job_id=job_id,
+            risk_level=report.overall_level.value,
+            report=report_data,
+            inputs=inputs,
+            review_status="cleared",
+        )
+
     def test_normalized_path_is_persisted_and_original_is_retained(self):
         original = str(self.root / "original_4k.mp4")
         processed = str(self.root / "processed_1440p.mp4")
@@ -24,6 +60,7 @@ class DatabaseMediaPathTests(unittest.TestCase):
             channel_id="channel-1",
         )
         job_id = created["job_id"]
+        self.approve_low_risk_job(job_id)
         self.assertTrue(self.database.claim_queue_job(job_id, "worker-1"))
 
         self.database.update_queue_job_media_path(
