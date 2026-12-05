@@ -39,6 +39,19 @@ class AppPathsTests(unittest.TestCase):
                     )
 
 
+
+    def test_development_mode_preserves_legacy_database_location(self):
+        with tempfile.TemporaryDirectory() as temp:
+            legacy = Path(temp) / "development"
+            legacy.mkdir()
+            with patch.object(app_paths, "LEGACY_DEVELOPMENT_DIR", legacy):
+                with patch.dict(os.environ, {"YOUTUBE_MANAGER_DATA_DIR": ""}, clear=False):
+                    with patch.object(sys, "frozen", False, create=True):
+                        self.assertEqual(
+                            get_database_path(),
+                            (legacy / "app" / "database" / "youtube_manager.db").resolve(),
+                        )
+
     def test_packaged_first_run_migrates_existing_database_and_token(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
