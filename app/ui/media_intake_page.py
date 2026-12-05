@@ -37,7 +37,7 @@ class InstagramDownloadWorker(QThread):
 class MediaIntakePage(QWidget):
     """Intake UI; acquisition/download workers are separate from registration."""
 
-    send_to_upload = Signal(str, str, str)
+    send_to_upload = Signal(str, str, str, str)
 
     def __init__(self, database_path: str | Path, parent=None):
         super().__init__(parent)
@@ -216,6 +216,7 @@ class MediaIntakePage(QWidget):
             title = media_path.stem
             self.send_to_upload.emit(
                 str(media_path), title, channel.profile.youtube_channel_id,
+                item.category_key,
             )
             self.status_label.setText(
                 f"Sent intake #{intake_id} to the Upload page. Review metadata and "
