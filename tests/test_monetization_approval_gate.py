@@ -149,6 +149,19 @@ class MonetizationApprovalGateTests(unittest.TestCase):
             self.database.claim_queue_job(job_id, "worker-forged", lease_seconds=30)
         )
 
+    def test_source_file_change_invalidates_prior_approval(self):
+        job_id = self.create_job()
+        self.save_review(job_id, "low", "cleared")
+        self.video.write_bytes(b"changed-source-video-content")
+
+        self.assertFalse(
+            self.database.claim_queue_job(job_id, "worker-after-change", lease_seconds=30)
+        )
+        job = self.database.get_queue_job(job_id)
+        self.assertEqual(job["monetization_review_status"], "pending")
+        self.assertEqual(job["monetization_risk_level"], "unknown")
+        self.assertIsNone(job["monetization_approved_at"])
+
     def test_queue_service_refuses_pending_review_before_upload(self):
         job_id = self.create_job()
         queue = PersistentUploadQueue(
