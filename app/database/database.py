@@ -506,9 +506,49 @@ class Database:
             raise ValueError("Invalid monetization review status.")
         if not isinstance(report, dict) or not isinstance(inputs, dict):
             raise ValueError("Monetization report and inputs must be objects.")
-        if report.get("overall_level") != risk_level:
+        allowed_input_keys = {
+            "footage_source",
+            "has_transformative_commentary",
+            "music_rights_confirmed",
+            "reused_content",
+            "synthetic_media_disclosure_needed",
+            "known_policy_sensitive_topic",
+        }
+        if not set(inputs).issubset(allowed_input_keys):
+            raise ValueError("Monetization review contains unsupported input fields.")
+
+        from app.core.monetization_risk_checker import MonetizationRiskChecker
+        with self.connect() as db:
+            job_record = db.execute(
+                "SELECT title, description, status FROM queue_jobs WHERE id = ?",
+                (int(job_id),),
+            ).fetchone()
+        if job_record is None or job_record["status"] != "queued":
             raise ValueError(
-                "Monetization report level does not match the saved risk level."
+                "Queue job not found, active, or no longer available for review."
+            )
+
+        expected = MonetizationRiskChecker().evaluate(
+            title=job_record["title"],
+            description=job_record["description"] or "",
+            **inputs,
+        )
+        expected_report = {
+            "overall_level": expected.overall_level.value,
+            "findings": [
+                {
+                    "key": item.key,
+                    "level": item.level.value,
+                    "message": item.message,
+                    "recommendation": item.recommendation,
+                }
+                for item in expected.findings
+            ],
+            "disclaimer": expected.disclaimer,
+        }
+        if risk_level != expected.overall_level.value or report != expected_report:
+            raise ValueError(
+                "Monetization report does not match the saved review inputs."
             )
         if risk_level in {"high", "unknown"} and review_status == "cleared":
             raise ValueError(
