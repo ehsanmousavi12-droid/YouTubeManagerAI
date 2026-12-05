@@ -77,6 +77,36 @@ class UploadWorker(QThread):
             self.upload_failed.emit(str(error))
 
 
+class YouTubeConnectionWorker(QThread):
+    connected = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, client_secret_file=None, force_authorization=False):
+        super().__init__()
+        self.client_secret_file = client_secret_file
+        self.force_authorization = force_authorization
+
+    def run(self):
+        try:
+            uploader = YouTubeUploader()
+            token_exists = os.path.isfile(uploader.token_file)
+
+            if self.force_authorization or not token_exists:
+                if not self.client_secret_file:
+                    raise FileNotFoundError(
+                        "Google OAuth desktop client JSON was not selected."
+                    )
+                uploader.authorize_interactively(
+                    self.client_secret_file
+                )
+
+            channel = uploader.get_channel()
+            self.connected.emit(channel)
+
+        except Exception as error:
+            self.failed.emit(str(error))
+
+
 class YouTubeManagerWindow(QMainWindow):
 
     def __init__(self, database=None):
@@ -88,6 +118,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.database = database or Database()
         self.upload_history = UploadHistory(self.database)
         self.upload_worker = None
+        self.connection_worker = None
         self.selected_video_file = ""
 
         self.setStyleSheet("""
@@ -822,6 +853,14 @@ class YouTubeManagerWindow(QMainWindow):
         )
         card_layout.addWidget(self.connect_button)
 
+        self.reauthorize_button = QPushButton(
+            "Reauthorize Google Account"
+        )
+        self.reauthorize_button.clicked.connect(
+            self.reauthorize_youtube_account
+        )
+        card_layout.addWidget(self.reauthorize_button)
+
         layout.addWidget(account_card)
 
         data_card = QFrame()
@@ -896,45 +935,110 @@ class YouTubeManagerWindow(QMainWindow):
             )
 
     def connect_youtube_account(self):
-        self.connect_button.setEnabled(False)
-        self.connect_button.setText("Connecting...")
+        if self.connection_worker is not None:
+            return
 
-        self.connection_status_label.setText(
-            "Connection: Testing..."
+        uploader = YouTubeUploader()
+        client_secret_file = None
+
+        if not os.path.isfile(uploader.token_file):
+            client_secret_file, _ = QFileDialog.getOpenFileName(
+                self,
+                "Select Google OAuth Desktop Client",
+                "",
+                "JSON Files (*.json);;All Files (*)"
+            )
+
+            if not client_secret_file:
+                return
+
+        self.start_youtube_connection(
+            client_secret_file=client_secret_file,
+            force_authorization=False
         )
 
-        QApplication.processEvents()
+    def reauthorize_youtube_account(self):
+        if self.connection_worker is not None:
+            return
 
-        try:
-            uploader = YouTubeUploader()
-            channel = uploader.get_channel()
+        client_secret_file, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Google OAuth Desktop Client",
+            "",
+            "JSON Files (*.json);;All Files (*)"
+        )
 
+        if not client_secret_file:
+            return
+
+        self.start_youtube_connection(
+            client_secret_file=client_secret_file,
+            force_authorization=True
+        )
+
+    def start_youtube_connection(
+        self,
+        client_secret_file=None,
+        force_authorization=False
+    ):
+        self.connect_button.setEnabled(False)
+        self.reauthorize_button.setEnabled(False)
+        self.connect_button.setText("Connecting...")
+
+        if force_authorization or not os.path.isfile(get_token_path()):
             self.connection_status_label.setText(
-                "Connection: Successfully connected"
+                "Connection: Waiting for Google browser authorization..."
             )
-            self.channel_name_label.setText(
-                f"Channel name: {channel['name']}"
-            )
-            self.channel_id_label.setText(
-                f"Channel ID: {channel['id']}"
-            )
-
-        except Exception as error:
+        else:
             self.connection_status_label.setText(
-                f"Connection failed: {error}"
-            )
-            self.channel_name_label.setText(
-                "Channel name: Not available"
-            )
-            self.channel_id_label.setText(
-                "Channel ID: Not available"
+                "Connection: Testing saved credentials..."
             )
 
-        finally:
-            self.connect_button.setEnabled(True)
-            self.connect_button.setText(
-                "Test YouTube Connection"
-            )
+        self.connection_worker = YouTubeConnectionWorker(
+            client_secret_file=client_secret_file,
+            force_authorization=force_authorization
+        )
+        self.connection_worker.connected.connect(
+            self.handle_youtube_connection_success
+        )
+        self.connection_worker.failed.connect(
+            self.handle_youtube_connection_failure
+        )
+        self.connection_worker.finished.connect(
+            self.youtube_connection_worker_finished
+        )
+        self.connection_worker.start()
+
+    def handle_youtube_connection_success(self, channel):
+        self.connection_status_label.setText(
+            "Connection: Successfully connected"
+        )
+        self.channel_name_label.setText(
+            f"Channel name: {channel['name']}"
+        )
+        self.channel_id_label.setText(
+            f"Channel ID: {channel['id']}"
+        )
+        self.refresh_token_status()
+
+    def handle_youtube_connection_failure(self, error):
+        self.connection_status_label.setText(
+            f"Connection failed: {error}"
+        )
+        self.channel_name_label.setText(
+            "Channel name: Not available"
+        )
+        self.channel_id_label.setText(
+            "Channel ID: Not available"
+        )
+
+    def youtube_connection_worker_finished(self):
+        self.connection_worker = None
+        self.connect_button.setEnabled(True)
+        self.reauthorize_button.setEnabled(True)
+        self.connect_button.setText(
+            "Test YouTube Connection"
+        )
 
     def refresh_dashboard(self):
         try:
