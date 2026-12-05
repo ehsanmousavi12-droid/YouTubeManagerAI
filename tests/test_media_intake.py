@@ -115,6 +115,27 @@ class MediaIntakeTests(unittest.TestCase):
         self.assertTrue(Path(updated.media_path).exists())
         self.assertEqual(updated.sha256, self.service._sha256_file(downloaded))
 
+    def test_failed_download_remains_pending_and_can_be_retried(self):
+        item = self.service.register_instagram_url(
+            "https://instagram.com/reel/RETRY123/",
+            profile_id=self.channel.profile.profile_id,
+        )
+        invalid = self.root / "bad.txt"
+        invalid.write_text("not media", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "unsupported file type"):
+            self.service.mark_downloaded(item.intake_id, invalid)
+        still_pending = next(
+            record for record in self.service.list_items()
+            if record.intake_id == item.intake_id
+        )
+        self.assertEqual(still_pending.status, "pending_download")
+
+        valid = self.root / "retry.mp4"
+        valid.write_bytes(b"retry success")
+        recovered = self.service.mark_downloaded(item.intake_id, valid)
+        self.assertEqual(recovered.status, "received")
+        self.assertTrue(Path(recovered.media_path).is_file())
+
     def test_category_must_match_channel_workspace(self):
         with self.assertRaisesRegex(ValueError, "match"):
             self.service.register_instagram_url(
