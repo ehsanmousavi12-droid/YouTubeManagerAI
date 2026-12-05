@@ -2,6 +2,7 @@
 import os
 import time
 import logging
+import tempfile
 
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
@@ -22,19 +23,93 @@ class YouTubeUploader:
         self.token_file = token_file or get_token_path()
         self.youtube = None
 
+    SCOPES = [
+        "https://www.googleapis.com/auth/youtube.upload",
+        "https://www.googleapis.com/auth/youtube.readonly",
+    ]
+
+    def _save_credentials(self, credentials):
+        directory = os.path.dirname(os.path.abspath(self.token_file))
+        os.makedirs(directory, exist_ok=True)
+
+        descriptor, temporary_path = tempfile.mkstemp(
+            prefix=".oauth-token-",
+            suffix=".tmp",
+            dir=directory
+        )
+
+        try:
+            with os.fdopen(
+                descriptor,
+                "w",
+                encoding="utf-8"
+            ) as token_file:
+                token_file.write(credentials.to_json())
+                token_file.flush()
+                os.fsync(token_file.fileno())
+
+            os.replace(temporary_path, self.token_file)
+
+        except Exception:
+            if os.path.exists(temporary_path):
+                os.remove(temporary_path)
+            raise
+
+    def authorize_interactively(self, client_secret_file, port=0):
+        if not client_secret_file or not os.path.isfile(client_secret_file):
+            raise FileNotFoundError(
+                "Select a valid Google OAuth desktop client JSON file."
+            )
+
+        from google_auth_oauthlib.flow import InstalledAppFlow
+
+        flow = InstalledAppFlow.from_client_secrets_file(
+            client_secret_file,
+            scopes=self.SCOPES
+        )
+
+        credentials = flow.run_local_server(
+            host="localhost",
+            port=port,
+            prompt="consent",
+            access_type="offline",
+            include_granted_scopes="true",
+            authorization_prompt_message=(
+                "Complete Google authorization in your browser. "
+                "If the browser does not open, visit: {url}"
+            ),
+            success_message=(
+                "YouTube Manager AI is connected. You may close this tab."
+            )
+        )
+
+        if not credentials.valid:
+            raise RuntimeError(
+                "Google authorization completed but credentials are invalid."
+            )
+
+        self._save_credentials(credentials)
+        self.youtube = build(
+            "youtube",
+            "v3",
+            credentials=credentials
+        )
+        return True
+
     def authenticate(self):
         if not os.path.exists(self.token_file):
-            raise FileNotFoundError("OAuth token not found.")
+            raise FileNotFoundError(
+                "OAuth token not found. Connect your Google account first."
+            )
 
         credentials = Credentials.from_authorized_user_file(
-            self.token_file
+            self.token_file,
+            scopes=self.SCOPES
         )
 
         if credentials.expired and credentials.refresh_token:
             credentials.refresh(Request())
-
-            with open(self.token_file, "w", encoding="utf-8") as file:
-                file.write(credentials.to_json())
+            self._save_credentials(credentials)
 
         if not credentials.valid:
             raise RuntimeError("YouTube authentication is invalid.")
