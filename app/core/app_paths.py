@@ -102,6 +102,18 @@ def get_ffmpeg_executable(tool_name: str) -> str | None:
     return shutil.which(tool_name)
 
 
+def get_google_client_secret_path() -> Path:
+    destination = get_data_directory() / "client_secret.json"
+    legacy_secret = LEGACY_DEVELOPMENT_DIR / "client_secret.json"
+    if (
+        getattr(sys, "frozen", False)
+        and not destination.exists()
+        and legacy_secret.is_file()
+    ):
+        shutil.copy2(legacy_secret, destination)
+    return destination
+
+
 def get_oauth_token_path() -> Path:
     destination = get_data_directory() / "oauth_token.json"
     legacy_token = LEGACY_DEVELOPMENT_DIR / "oauth_token.json"
