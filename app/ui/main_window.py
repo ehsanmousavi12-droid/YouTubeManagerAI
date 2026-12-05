@@ -542,6 +542,11 @@ class YouTubeManagerWindow(QMainWindow):
         subtitle.setStyleSheet("color: #999999;")
         layout.addWidget(subtitle)
 
+        layout.addWidget(QLabel("YouTube Channel"))
+        self.channel_combo = QComboBox()
+        self.channel_combo.addItem("Current authorized account", None)
+        layout.addWidget(self.channel_combo)
+
         file_label = QLabel("Video File")
         layout.addWidget(file_label)
 
@@ -733,6 +738,7 @@ class YouTubeManagerWindow(QMainWindow):
             category_id=self.category_combo.currentData(),
             privacy=self.privacy_combo.currentData(),
             tags=tags,
+            channel_id=self.channel_combo.currentData(),
         )
 
         self.upload_worker.progress_changed.connect(
@@ -953,6 +959,7 @@ class YouTubeManagerWindow(QMainWindow):
                 category_id=self.category_combo.currentData(),
                 privacy=self.privacy_combo.currentData(),
                 tags=tags,
+                channel_id=self.channel_combo.currentData(),
             )
             self.upload_status_label.setText(
                 f"Added to queue. Job ID: {result['job_id']}"
@@ -1279,6 +1286,60 @@ class YouTubeManagerWindow(QMainWindow):
 
         layout.addWidget(account_card)
 
+        channels_card = QFrame()
+        channels_card.setObjectName("SettingsCard")
+        channels_layout = QVBoxLayout(channels_card)
+        channels_layout.setContentsMargins(22, 22, 22, 22)
+        channels_layout.setSpacing(12)
+
+        channels_title = QLabel("YouTube Channel Profiles")
+        channels_title.setStyleSheet("font-size: 16pt; font-weight: bold;")
+        channels_layout.addWidget(channels_title)
+
+        channels_description = QLabel(
+            "Connect multiple YouTube channels. Each channel keeps its own "
+            "OAuth token file, and queue jobs remember which channel they use."
+        )
+        channels_description.setWordWrap(True)
+        channels_description.setStyleSheet("color: #999999;")
+        channels_layout.addWidget(channels_description)
+
+        self.channel_profiles_table = QTableWidget()
+        self.channel_profiles_table.setColumnCount(3)
+        self.channel_profiles_table.setHorizontalHeaderLabels([
+            "Channel Name", "YouTube Channel ID", "Status",
+        ])
+        self.channel_profiles_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.channel_profiles_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.channel_profiles_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.channel_profiles_table.setMaximumHeight(170)
+        channels_layout.addWidget(self.channel_profiles_table)
+
+        channel_actions = QHBoxLayout()
+        register_current_button = QPushButton("Register Current Account")
+        register_current_button.clicked.connect(
+            self.register_current_youtube_channel
+        )
+        self.add_channel_button = QPushButton("Authorize Another Channel")
+        self.add_channel_button.setObjectName("PrimaryButton")
+        self.add_channel_button.clicked.connect(self.add_youtube_channel)
+        channel_actions.addWidget(register_current_button)
+        channel_actions.addWidget(self.add_channel_button)
+        channels_layout.addLayout(channel_actions)
+
+        self.channel_profiles_status = QLabel("No channel profiles registered.")
+        self.channel_profiles_status.setWordWrap(True)
+        self.channel_profiles_status.setStyleSheet("color: #aaaaaa;")
+        channels_layout.addWidget(self.channel_profiles_status)
+
+        layout.addWidget(channels_card)
+
         data_card = QFrame()
         data_card.setObjectName("SettingsCard")
         data_layout = QVBoxLayout(data_card)
@@ -1361,6 +1422,107 @@ class YouTubeManagerWindow(QMainWindow):
         layout.addWidget(github_card)
         layout.addStretch()
         return page
+
+    def refresh_channel_profiles(self):
+        try:
+            profiles = ChannelProfileRegistry(
+                self.database.db_path
+            ).list_profiles(enabled_only=True)
+            self.channel_combo.blockSignals(True)
+            self.channel_combo.clear()
+            self.channel_combo.addItem("Current authorized account", None)
+            for profile in profiles:
+                self.channel_combo.addItem(
+                    profile.display_name,
+                    profile.youtube_channel_id,
+                )
+            self.channel_combo.blockSignals(False)
+
+            self.channel_profiles_table.setRowCount(len(profiles))
+            for row, profile in enumerate(profiles):
+                values = [
+                    profile.display_name,
+                    profile.youtube_channel_id,
+                    "Enabled" if profile.enabled else "Disabled",
+                ]
+                for column, value in enumerate(values):
+                    self.channel_profiles_table.setItem(
+                        row, column, QTableWidgetItem(str(value))
+                    )
+            self.channel_profiles_status.setText(
+                f"{len(profiles)} channel profile(s) connected."
+            )
+        except Exception as error:
+            if hasattr(self, "channel_profiles_status"):
+                self.channel_profiles_status.setText(
+                    f"Could not load channel profiles: {error}"
+                )
+
+    def register_current_youtube_channel(self):
+        try:
+            profile = YouTubeChannelManager(
+                self.database.db_path
+            ).register_current_channel()
+            self.refresh_channel_profiles()
+            QMessageBox.information(
+                self,
+                "Channel registered",
+                f"{profile.display_name} was added to channel profiles.",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not register current channel",
+                str(error),
+            )
+
+    def add_youtube_channel(self):
+        if self.channel_worker is not None:
+            QMessageBox.warning(
+                self,
+                "Authorization in progress",
+                "A YouTube channel authorization is already running.",
+            )
+            return
+        self.add_channel_button.setEnabled(False)
+        self.channel_profiles_status.setText(
+            "Complete Google authorization in the browser window..."
+        )
+        self.channel_worker = ChannelAuthorizationWorker(
+            self.database.db_path
+        )
+        self.channel_worker.authorized.connect(
+            self.handle_channel_authorized
+        )
+        self.channel_worker.failed.connect(
+            self.handle_channel_authorization_failure
+        )
+        self.channel_worker.finished.connect(
+            self.channel_authorization_worker_finished
+        )
+        self.channel_worker.start()
+
+    def handle_channel_authorized(self, profile):
+        self.refresh_channel_profiles()
+        QMessageBox.information(
+            self,
+            "YouTube channel connected",
+            f"{profile.display_name} has been authorized and registered.",
+        )
+
+    def handle_channel_authorization_failure(self, error):
+        self.channel_profiles_status.setText(
+            f"Channel authorization failed: {error}"
+        )
+        QMessageBox.critical(
+            self,
+            "YouTube channel authorization failed",
+            error,
+        )
+
+    def channel_authorization_worker_finished(self):
+        self.add_channel_button.setEnabled(True)
+        self.channel_worker = None
 
     def _github_sync_client(self):
         token = keyring.get_password("YouTubeManagerAI", "github_personal_access_token")
