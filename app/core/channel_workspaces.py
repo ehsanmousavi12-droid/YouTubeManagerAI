@@ -22,7 +22,7 @@ CHANNEL_CATEGORY_PRESETS = (
     ("soccer", "Soccer — Funny Moments & Goals"),
     ("gym_motivation", "Gym Motivation"),
     ("stand_up_comedy", "Stand-up Comedy Shorts"),
-    ("history", "History"),
+    ("movie_scenes", "Movie Scenes"),
     ("breaking_news", "Breaking News"),
     ("reaction_videos", "Famous YouTuber Reactions"),
     ("talk_shows", "Talk Show Shorts"),
@@ -93,6 +93,11 @@ class ChannelWorkspaceRegistry:
                         REFERENCES channel_profiles(profile_id)
                         ON DELETE CASCADE
                 )
+            """)
+            db.execute("""
+                UPDATE channel_workspaces
+                SET category_key = 'movie_scenes'
+                WHERE category_key = 'history'
             """)
 
     @staticmethod
