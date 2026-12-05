@@ -101,7 +101,8 @@ def run_test():
         first_uploader._start_session(
             job_id,
             TEST_VIDEO,
-            metadata
+            metadata,
+            owner_id
         )
 
         saved_before_restart = store1.get_session(job_id)
