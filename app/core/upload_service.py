@@ -1,7 +1,6 @@
 
 import logging
 
-from app.core.youtube_uploader import YouTubeUploader
 from app.database.database import Database
 
 
@@ -17,7 +16,10 @@ class UploadService:
         resumable_uploader=None,
         preflight=None
     ):
-        self.uploader = uploader or YouTubeUploader()
+        if uploader is None:
+            from app.core.youtube_uploader import YouTubeUploader
+            uploader = YouTubeUploader()
+        self.uploader = uploader
         self.database = database or Database()
         self.resumable_uploader = resumable_uploader
         self.preflight = preflight
