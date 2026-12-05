@@ -1,0 +1,73 @@
+﻿# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets and credentials
+.env
+.env.*
+*.env
+client_secret*.json
+oauth*.json
+*token*.json
+credentials*.json
+service-account*.json
+secrets*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.bak
+
+# Logs
+logs/
+*.log
+
+# Temporary and generated files
+temporary/
+temp/
+tmp/
+uploads/
+packaging_test/
+build/
+dist/
+*.spec
+
+# FFmpeg binaries
+ffmpeg/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local OAuth and manual upload test scripts
+oauth_test.py
+oauth_refresh_test.py
+upload_test*.py
+upload_verify.py
+
+# Local OAuth and manual upload test scripts
+oauth_test.py
+oauth_refresh_test.py
+upload_test*.py
+upload_verify.py
