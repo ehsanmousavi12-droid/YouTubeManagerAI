@@ -91,6 +91,48 @@ class FFmpegCommandTests(unittest.TestCase):
             self.assertTrue(output.is_file())
             self.assertEqual(validator.validate_file.call_count, 2)
 
+    def test_process_validates_and_embeds_external_subtitle_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            subtitle = Path(directory) / "captions.srt"
+            output = Path(directory) / "output.mp4"
+            source.write_bytes(b"source")
+            subtitle.write_text(
+                "1\\n00:00:01,000 --> 00:00:02,000\\nCaption\\n",
+                encoding="utf-8",
+            )
+            validation = MediaValidator.validate_resolution(1280, 720)
+            validator = Mock()
+            validator.validate_file.side_effect = [
+                (None, validation),
+                (None, validation),
+            ]
+            processor = FFmpegProcessor(
+                ffmpeg_path="ffmpeg-test",
+                validator=validator,
+            )
+
+            def fake_run(command, **kwargs):
+                output.write_bytes(b"processed")
+                self.assertIn(str(subtitle.resolve()), command)
+                self.assertIn("mov_text", command)
+                self.assertIn("1:0", command)
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with patch("app.core.ffmpeg_processing.subprocess.run", side_effect=fake_run):
+                result = processor.process(
+                    source,
+                    output,
+                    subtitle_path=subtitle,
+                    subtitle_language="eng",
+                    subtitle_title="English",
+                )
+
+            self.assertTrue(result.accepted)
+            self.assertTrue(output.is_file())
+            validator.validate_file.assert_any_call(source.resolve())
+            validator.validate_file.assert_any_call(output.resolve())
+
     def test_process_rejects_output_that_still_exceeds_maximum(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.mp4"
