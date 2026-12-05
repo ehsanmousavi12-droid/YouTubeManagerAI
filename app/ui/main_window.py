@@ -2503,6 +2503,7 @@ class YouTubeManagerWindow(QMainWindow):
             client = self._github_sync_client()
             result = client.import_into_database(self.database.db_path)
             self.refresh_dashboard()
+            self.refresh_queue()
             self.refresh_history()
             self.refresh_queue()
             self.refresh_schedules()
