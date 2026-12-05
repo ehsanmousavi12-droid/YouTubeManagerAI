@@ -116,10 +116,10 @@ class MediaIntakePage(QWidget):
         layout.addWidget(self.status_label)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(8)
+        self.table.setColumnCount(9)
         self.table.setHorizontalHeaderLabels([
             "Intake ID", "Source", "Reference", "Channel Profile",
-            "Category", "Status", "Media File", "Last Error",
+            "Category", "Status", "Media File", "Last Error", "Duplicate Of",
         ])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -299,6 +299,11 @@ class MediaIntakePage(QWidget):
                 record for record in self.service.list_items()
                 if record.intake_id == intake_id
             )
+            if item.status == "duplicate":
+                self.status_label.setText(
+                    f"Intake #{intake_id} duplicates existing intake #{item.duplicate_of_intake_id}."
+                )
+                return
             if item.status == "received" and item.media_path:
                 self.status_label.setText(
                     f"Intake #{intake_id} already has received media. "
@@ -341,11 +346,12 @@ class MediaIntakePage(QWidget):
                 profiles.get(item.profile_id, f"Profile {item.profile_id}"),
                 item.category_key, item.status, item.media_path or "",
                 item.error_message or "",
+                str(item.duplicate_of_intake_id) if item.duplicate_of_intake_id else "",
             ]
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(str(value))
                 cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                if column in {2, 6, 7}:
+                if column in {2, 6, 7, 8}:
                     cell.setToolTip(str(value))
                 self.table.setItem(row, column, cell)
         self.table.resizeColumnsToContents()
