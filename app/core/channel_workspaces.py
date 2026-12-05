@@ -17,15 +17,15 @@ from pathlib import Path
 
 CHANNEL_CATEGORY_PRESETS = (
     ("funny_animals", "Funny Animals"),
-    ("memes", "Memes"),
+    ("memes", "Meme Channel"),
     ("funny_kids", "Funny Kids"),
-    ("soccer", "Soccer"),
+    ("soccer", "Soccer — Funny Moments & Goals"),
     ("gym_motivation", "Gym Motivation"),
-    ("stand_up_comedy", "Stand-up Comedy"),
+    ("stand_up_comedy", "Stand-up Comedy Shorts"),
     ("history", "History"),
     ("breaking_news", "Breaking News"),
-    ("reaction_videos", "Reaction Videos"),
-    ("talk_shows", "Talk Shows"),
+    ("reaction_videos", "Famous YouTuber Reactions"),
+    ("talk_shows", "Talk Show Shorts"),
 )
 CATEGORY_LABELS = dict(CHANNEL_CATEGORY_PRESETS)
 _VALID_CATEGORY_KEYS = frozenset(CATEGORY_LABELS) | {"uncategorized"}
