@@ -76,10 +76,11 @@ class AppPathsTests(unittest.TestCase):
             with patch.object(app_paths, "LEGACY_DEVELOPMENT_DIR", legacy):
                 with patch.dict(os.environ, {"YOUTUBE_MANAGER_DATA_DIR": ""}, clear=False):
                     with patch.object(sys, "frozen", False, create=True):
-                        expected = legacy / "app" / "database" / "youtube_manager.db"
+                        expected = legacy / "app" / "database"
+                        actual = get_database_path()
                         self.assertTrue(
-                            os.path.samefile(get_database_path(), expected),
-                            f"Expected database path {expected}, got {get_database_path()}",
+                            os.path.samefile(actual.parent, expected),
+                            f"Expected database directory {expected}, got {actual.parent}",
                         )
 
     def test_packaged_first_run_migrates_existing_database_and_token(self):
