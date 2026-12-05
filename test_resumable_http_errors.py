@@ -67,6 +67,9 @@ def run_test():
             title="HTTP Error Recovery Test"
         )
 
+        owner_id = "http-errors-test-owner"
+        assert database.claim_queue_job(job_id, owner_id)
+
         session_uri = (
             "https://upload.youtube.test/session/http-errors"
         )
@@ -107,7 +110,8 @@ def run_test():
             result = uploader.upload(
                 job_id=job_id,
                 video_file=TEST_VIDEO,
-                title="HTTP Error Recovery Test"
+                title="HTTP Error Recovery Test",
+                owner_id=owner_id
             )
 
         assert result["id"] == "HTTP_TEST_001"
