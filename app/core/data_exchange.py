@@ -49,6 +49,12 @@ def build_export_payload(
 
     uploads = [_select_fields(record, upload_fields) for record in upload_history]
     jobs = [_select_fields(record, queue_fields) for record in queue_jobs]
+    for upload in uploads:
+        if upload.get("status") == "uploading":
+            upload["status"] = "interrupted"
+    for job in jobs:
+        if job.get("status") == "uploading":
+            job["status"] = "interrupted"
 
     # Normalize JSON-encoded DB fields and redact arbitrary API response bodies.
     for job in jobs:
@@ -103,18 +109,16 @@ def validate_import_payload(payload: Any) -> dict[str, Any]:
     for record in uploads:
         if not isinstance(record, dict):
             raise DataExchangeError("Every upload history item must be an object.")
-        if not record.get("title") or not record.get("file_path"):
-            raise DataExchangeError(
-                "Upload history items require title and file_path fields."
-            )
+        if not record.get("title"):
+            raise DataExchangeError("Upload history items require a title.")
         validated_uploads.append(_select_fields(record, UPLOAD_FIELDS))
 
     validated_jobs = []
     for record in jobs:
         if not isinstance(record, dict):
             raise DataExchangeError("Every queue job item must be an object.")
-        if not record.get("title") or not record.get("video_file"):
-            raise DataExchangeError("Queue jobs require title and video_file fields.")
+        if not record.get("title"):
+            raise DataExchangeError("Queue jobs require a title.")
         privacy = record.get("privacy", "private")
         if privacy not in {"private", "unlisted", "public"}:
             raise DataExchangeError("Queue job contains invalid privacy setting.")
