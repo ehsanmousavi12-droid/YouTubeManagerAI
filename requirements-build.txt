@@ -1,0 +1,3 @@
+# Dependencies required to create the Windows desktop build.
+-r requirements.txt
+PyInstaller>=6.10
