@@ -51,6 +51,7 @@ from app.core.scheduled_publication_repository import ScheduledPublicationReposi
 from app.core.persistent_upload_queue import PersistentUploadQueue
 from app.core.github_data_sync import GitHubDataSyncClient
 from app.core.channel_profiles import ChannelProfileRegistry
+from app.core.channel_registry import ChannelRegistry
 from app.core.channel_workspaces import (
     CHANNEL_CATEGORY_PRESETS,
     CATEGORY_LABELS,
@@ -2072,6 +2073,35 @@ class YouTubeManagerWindow(QMainWindow):
             self.workspace_category_combo.addItem(category_label, category_key)
         form.addRow("Content category", self.workspace_category_combo)
 
+        self.channel_rules_format_combo = QComboBox()
+        self.channel_rules_format_combo.addItem("Shorts and long-form", "both")
+        self.channel_rules_format_combo.addItem("Shorts only", "shorts")
+        self.channel_rules_format_combo.addItem("Long-form only", "long_form")
+        form.addRow("Allowed content format", self.channel_rules_format_combo)
+
+        self.channel_rules_duplicates_checkbox = QCheckBox(
+            "Reject duplicate media"
+        )
+        self.channel_rules_duplicates_checkbox.setChecked(True)
+        form.addRow("Duplicate policy", self.channel_rules_duplicates_checkbox)
+
+        self.channel_rules_monetization_checkbox = QCheckBox(
+            "Require monetization review before upload"
+        )
+        self.channel_rules_monetization_checkbox.setChecked(True)
+        form.addRow("Monetization gate", self.channel_rules_monetization_checkbox)
+
+        self.channel_rules_subtitles_checkbox = QCheckBox(
+            "Require subtitles"
+        )
+        form.addRow("Subtitle policy", self.channel_rules_subtitles_checkbox)
+
+        self.channel_rules_scheduling_checkbox = QCheckBox(
+            "Allow scheduling"
+        )
+        self.channel_rules_scheduling_checkbox.setChecked(True)
+        form.addRow("Scheduling policy", self.channel_rules_scheduling_checkbox)
+
         self.workspace_directory_input = QLineEdit()
         self.workspace_directory_input.setPlaceholderText(
             "Local folder for this channel's working files"
@@ -2216,6 +2246,29 @@ class YouTubeManagerWindow(QMainWindow):
         if workspace is None:
             return
 
+        managed_channel = ChannelRegistry(self.database.db_path).get_channel(
+            int(profile_id)
+        )
+        rules = managed_channel.rules if managed_channel is not None else None
+        if rules is not None:
+            format_index = self.channel_rules_format_combo.findData(
+                rules.content_format
+            )
+            if format_index >= 0:
+                self.channel_rules_format_combo.setCurrentIndex(format_index)
+            self.channel_rules_duplicates_checkbox.setChecked(
+                rules.reject_duplicates
+            )
+            self.channel_rules_monetization_checkbox.setChecked(
+                rules.require_monetization_review
+            )
+            self.channel_rules_subtitles_checkbox.setChecked(
+                rules.require_subtitles
+            )
+            self.channel_rules_scheduling_checkbox.setChecked(
+                rules.scheduling_enabled
+            )
+
         category_index = self.workspace_category_combo.findData(
             workspace.category_key
         )
@@ -2318,9 +2371,28 @@ class YouTubeManagerWindow(QMainWindow):
                 storage_prefix=self.workspace_prefix_input.text(),
                 storage_credential_ref=credential_ref,
             )
+            rules = ChannelRegistry(self.database.db_path).update_rules(
+                int(profile_id),
+                {
+                    "content_format": self.channel_rules_format_combo.currentData(),
+                    "reject_duplicates": self.channel_rules_duplicates_checkbox.isChecked(),
+                    "require_monetization_review": (
+                        self.channel_rules_monetization_checkbox.isChecked()
+                    ),
+                    "require_subtitles": (
+                        self.channel_rules_subtitles_checkbox.isChecked()
+                    ),
+                    "scheduling_enabled": (
+                        self.channel_rules_scheduling_checkbox.isChecked()
+                    ),
+                },
+            ).rules
             self.refresh_channel_workspaces()
             self.channel_workspace_status.setText(
                 f"Workspace saved. Category: {workspace.category_label}. "
+                f"Rules: {rules.content_format}; "
+                f"duplicate rejection {'on' if rules.reject_duplicates else 'off'}; "
+                f"monetization review {'required' if rules.require_monetization_review else 'not required'}. "
                 + (
                     "Cloud credentials saved in Windows Credential Manager."
                     if workspace.storage_credential_ref
