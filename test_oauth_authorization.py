@@ -26,7 +26,7 @@ class FakeFlow:
         assert kwargs["prompt"] == "consent"
         assert kwargs["access_type"] == "offline"
         return (
-            "https://accounts.google.test/authorize?redirect_uri="
+            "https://accounts.google.com/o/oauth2/auth?redirect_uri="
             + self.redirect_uri,
             "test-state"
         )
@@ -69,7 +69,7 @@ def test_interactive_authorization_saves_credentials_safely():
             "google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file",
             return_value=flow
         ) as create_flow, patch(
-            "webbrowser.open",
+            "app.core.youtube_uploader.open_google_authorization_browser",
             side_effect=open_browser
         ), patch(
             "app.core.youtube_uploader.build",
@@ -114,7 +114,7 @@ def test_interactive_authorization_can_be_cancelled_without_saving_token():
             "google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file",
             return_value=flow
         ), patch(
-            "webbrowser.open",
+            "app.core.youtube_uploader.open_google_authorization_browser",
             side_effect=open_browser
         ):
             try:
