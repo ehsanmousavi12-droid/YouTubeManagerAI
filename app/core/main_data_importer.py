@@ -58,11 +58,13 @@ class MainDataImporter:
                 fields = (
                     "video_file", "source_video_file", "channel_id", "title", "description", "category_id",
                     "privacy", "tags", "status", "result", "error",
-                    "created_at", "updated_at",
+                    "created_at", "updated_at", "category_key",
                 )
                 values = []
                 for field in fields:
                     value = record.get(field)
+                    if field == "category_key" and not value:
+                        value = "uncategorized"
                     if field in {"tags", "result"} and value is not None:
                         value = json.dumps(value, ensure_ascii=False)
                     values.append(value)
@@ -98,9 +100,13 @@ class MainDataImporter:
                 fields = (
                     "video_id", "title", "description", "file_path",
                     "channel_id", "privacy", "status", "progress", "error",
-                    "created_at", "updated_at", "queue_job_id",
+                    "created_at", "updated_at", "queue_job_id", "category_key",
                 )
-                values = [record.get(field) for field in fields]
+                values = [
+                    record.get(field, "uncategorized")
+                    if field == "category_key" else record.get(field)
+                    for field in fields
+                ]
                 source_queue_id = record.get("queue_job_id")
                 values[-1] = queue_id_map.get(source_queue_id)
                 placeholders = ", ".join("?" for _ in fields)
