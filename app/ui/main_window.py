@@ -48,6 +48,7 @@ from app.core.persistent_upload_queue import PersistentUploadQueue
 from app.core.github_data_sync import GitHubDataSyncClient
 from app.core.channel_profiles import ChannelProfileRegistry
 from app.core.youtube_channel_manager import YouTubeChannelManager
+from app.core.s3_storage import S3CompatibleStorageClient, S3StorageConfig
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -1347,6 +1348,82 @@ class YouTubeManagerWindow(QMainWindow):
 
         layout.addWidget(channels_card)
 
+        storage_card = QFrame()
+        storage_card.setObjectName("SettingsCard")
+        storage_layout = QVBoxLayout(storage_card)
+        storage_layout.setContentsMargins(22, 22, 22, 22)
+        storage_layout.setSpacing(12)
+
+        storage_title = QLabel("Cloud Object Storage")
+        storage_title.setStyleSheet("font-size: 16pt; font-weight: bold;")
+        storage_layout.addWidget(storage_title)
+
+        storage_description = QLabel(
+            "Configure Oracle Cloud, Cloudflare R2, Google Cloud Storage "
+            "(S3 interoperability), or Backblaze B2. Access credentials are "
+            "stored in the Windows credential store. Backup uploads happen only "
+            "when you explicitly press the upload button."
+        )
+        storage_description.setWordWrap(True)
+        storage_description.setStyleSheet("color: #999999;")
+        storage_layout.addWidget(storage_description)
+
+        self.storage_provider_combo = QComboBox()
+        self.storage_provider_combo.addItem("Oracle Cloud", "oracle_cloud")
+        self.storage_provider_combo.addItem("Cloudflare R2", "cloudflare_r2")
+        self.storage_provider_combo.addItem("Google Cloud Storage", "google_cloud")
+        self.storage_provider_combo.addItem("Backblaze B2", "backblaze_b2")
+        self.storage_provider_combo.currentIndexChanged.connect(
+            self.load_storage_settings
+        )
+        storage_layout.addWidget(self.storage_provider_combo)
+
+        self.storage_endpoint_input = QLineEdit()
+        self.storage_endpoint_input.setPlaceholderText("https://your-provider-endpoint")
+        storage_layout.addWidget(self.storage_endpoint_input)
+
+        self.storage_region_input = QLineEdit("auto")
+        self.storage_region_input.setPlaceholderText("Region")
+        storage_layout.addWidget(self.storage_region_input)
+
+        self.storage_bucket_input = QLineEdit()
+        self.storage_bucket_input.setPlaceholderText("Bucket name")
+        storage_layout.addWidget(self.storage_bucket_input)
+
+        self.storage_prefix_input = QLineEdit("youtube-manager")
+        self.storage_prefix_input.setPlaceholderText("Object key prefix (optional)")
+        storage_layout.addWidget(self.storage_prefix_input)
+
+        self.storage_access_key_input = QLineEdit()
+        self.storage_access_key_input.setPlaceholderText("Access key (stored securely)")
+        storage_layout.addWidget(self.storage_access_key_input)
+
+        self.storage_secret_key_input = QLineEdit()
+        self.storage_secret_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.storage_secret_key_input.setPlaceholderText("Secret key (stored securely)")
+        storage_layout.addWidget(self.storage_secret_key_input)
+
+        storage_actions = QHBoxLayout()
+        storage_save_button = QPushButton("Save Storage Settings")
+        storage_save_button.clicked.connect(self.save_storage_settings)
+        storage_test_button = QPushButton("Test Connection")
+        storage_test_button.clicked.connect(self.test_storage_connection)
+        storage_backup_button = QPushButton("Create Backup and Upload")
+        storage_backup_button.setObjectName("PrimaryButton")
+        storage_backup_button.clicked.connect(self.backup_and_upload_to_cloud)
+        storage_actions.addWidget(storage_save_button)
+        storage_actions.addWidget(storage_test_button)
+        storage_actions.addWidget(storage_backup_button)
+        storage_layout.addLayout(storage_actions)
+
+        self.storage_status_label = QLabel("Cloud storage: Not configured")
+        self.storage_status_label.setWordWrap(True)
+        self.storage_status_label.setStyleSheet("color: #aaaaaa;")
+        storage_layout.addWidget(self.storage_status_label)
+
+        layout.addWidget(storage_card)
+        self.load_storage_settings()
+
         data_card = QFrame()
         data_card.setObjectName("SettingsCard")
         data_layout = QVBoxLayout(data_card)
@@ -1533,6 +1610,125 @@ class YouTubeManagerWindow(QMainWindow):
     def channel_authorization_worker_finished(self):
         self.add_channel_button.setEnabled(True)
         self.channel_worker = None
+
+    def _storage_settings(self):
+        return QSettings("YouTubeManagerAI", "YouTubeManagerAI")
+
+    def load_storage_settings(self):
+        if not hasattr(self, "storage_provider_combo"):
+            return
+        provider = self.storage_provider_combo.currentData()
+        settings = self._storage_settings()
+        prefix = f"cloud_storage/{provider}/"
+        self.storage_endpoint_input.setText(
+            settings.value(prefix + "endpoint", "")
+        )
+        self.storage_region_input.setText(
+            settings.value(prefix + "region", "auto")
+        )
+        self.storage_bucket_input.setText(
+            settings.value(prefix + "bucket", "")
+        )
+        self.storage_prefix_input.setText(
+            settings.value(prefix + "prefix", "youtube-manager")
+        )
+        self.storage_access_key_input.clear()
+        self.storage_secret_key_input.clear()
+
+    def save_storage_settings(self):
+        provider = self.storage_provider_combo.currentData()
+        service_name = f"YouTubeManagerAI.Storage.{provider}"
+        access_key = self.storage_access_key_input.text().strip()
+        secret_key = self.storage_secret_key_input.text().strip()
+        try:
+            if access_key:
+                keyring.set_password(service_name, "access_key", access_key)
+            if secret_key:
+                keyring.set_password(service_name, "secret_key", secret_key)
+
+            settings = self._storage_settings()
+            prefix = f"cloud_storage/{provider}/"
+            settings.setValue(prefix + "endpoint", self.storage_endpoint_input.text().strip())
+            settings.setValue(prefix + "region", self.storage_region_input.text().strip())
+            settings.setValue(prefix + "bucket", self.storage_bucket_input.text().strip())
+            settings.setValue(prefix + "prefix", self.storage_prefix_input.text().strip())
+            settings.sync()
+            self.storage_access_key_input.clear()
+            self.storage_secret_key_input.clear()
+            self.storage_status_label.setText(
+                "Cloud storage settings saved. Credentials remain in the OS credential store."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not save storage settings",
+                str(error),
+            )
+
+    def _create_cloud_storage_client(self):
+        provider = self.storage_provider_combo.currentData()
+        service_name = f"YouTubeManagerAI.Storage.{provider}"
+        access_key = (
+            self.storage_access_key_input.text().strip()
+            or keyring.get_password(service_name, "access_key")
+        )
+        secret_key = (
+            self.storage_secret_key_input.text().strip()
+            or keyring.get_password(service_name, "secret_key")
+        )
+        config = S3StorageConfig(
+            provider_key=provider,
+            endpoint_url=self.storage_endpoint_input.text().strip(),
+            region=self.storage_region_input.text().strip(),
+            bucket=self.storage_bucket_input.text().strip(),
+            access_key=access_key or "",
+            secret_key=secret_key or "",
+            key_prefix=self.storage_prefix_input.text().strip(),
+        )
+        return S3CompatibleStorageClient(config)
+
+    def test_storage_connection(self):
+        try:
+            client = self._create_cloud_storage_client()
+            client.test_connection()
+            self.storage_status_label.setText(
+                f"Cloud storage: Connected to {self.storage_bucket_input.text().strip()}."
+            )
+            QMessageBox.information(
+                self,
+                "Storage connection successful",
+                "The configured provider accepted the bucket connection.",
+            )
+        except Exception as error:
+            self.storage_status_label.setText(f"Cloud storage: {error}")
+            QMessageBox.critical(self, "Storage connection failed", str(error))
+
+    def backup_and_upload_to_cloud(self):
+        try:
+            client = self._create_cloud_storage_client()
+            client.test_connection()
+            backup_directory = os.path.join(
+                os.path.dirname(self.database.db_path),
+                "backups",
+            )
+            backup_manager = SQLiteBackupManager(
+                self.database.db_path,
+                backup_directory,
+            )
+            backup_path = backup_manager.create_backup("cloud")
+            object_key = f"backups/{backup_path.name}"
+            uploaded_key = client.upload_file(backup_path, object_key)
+            self.storage_status_label.setText(
+                f"Cloud backup uploaded: {uploaded_key}"
+            )
+            QMessageBox.information(
+                self,
+                "Cloud backup completed",
+                f"Verified database backup uploaded successfully.\n{uploaded_key}",
+            )
+        except Exception as error:
+            self.storage_status_label.setText(f"Cloud backup failed: {error}")
+            QMessageBox.critical(self, "Cloud backup failed", str(error))
 
     def _github_sync_client(self):
         token = keyring.get_password("YouTubeManagerAI", "github_personal_access_token")
