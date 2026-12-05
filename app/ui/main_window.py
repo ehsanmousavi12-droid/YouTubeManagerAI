@@ -1650,6 +1650,12 @@ class YouTubeManagerWindow(QMainWindow):
                 keyring.set_password(service_name, "access_key", access_key)
             if secret_key:
                 keyring.set_password(service_name, "secret_key", secret_key)
+            stored_access = keyring.get_password(service_name, "access_key")
+            stored_secret = keyring.get_password(service_name, "secret_key")
+            if not stored_access or not stored_secret:
+                raise ValueError(
+                    "Enter both access and secret keys before saving this provider."
+                )
 
             settings = self._storage_settings()
             prefix = f"cloud_storage/{provider}/"
