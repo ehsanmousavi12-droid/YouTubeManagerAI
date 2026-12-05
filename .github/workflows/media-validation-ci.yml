@@ -19,6 +19,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Compile core modules and tests
-        run: python -m compileall -q app/core/media_validation.py app/core/ffmpeg_processing.py app/core/channel_profiles.py app/core/duplicate_video_checker.py app/core/upload_preflight.py tests/test_media_validation.py tests/test_ffmpeg_processing.py tests/test_channel_profiles.py tests/test_duplicate_video_checker.py tests/test_upload_preflight.py tests/test_upload_preflight_integration.py app/core/upload_service.py
+      - name: Compile all application and test modules
+        run: python -m compileall -q app tests
       - name: Run core foundation unit tests
         run: python -m unittest tests.test_media_validation tests.test_ffmpeg_processing tests.test_channel_profiles tests.test_duplicate_video_checker tests.test_upload_preflight tests.test_upload_preflight_integration tests.test_schedule_planner tests.test_storage_providers tests.test_data_exchange tests.test_monetization_risk_checker tests.test_subtitle_processing tests.test_backup_manager tests.test_cloud_ai_consent tests.test_scheduled_publication_repository tests.test_main_data_importer -v
