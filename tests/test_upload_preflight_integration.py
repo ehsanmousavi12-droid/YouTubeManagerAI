@@ -85,7 +85,15 @@ class UploadPreflightIntegrationTests(unittest.TestCase):
                 resolution=SimpleNamespace(
                     requires_downscale=True,
                     message="Downscale required",
+                    source_width=3840,
+                    source_height=2160,
                 ),
+                media_info=SimpleNamespace(
+                    width=3840,
+                    height=2160,
+                    is_shorts_candidate=False,
+                ),
+                duplicate_matches=(),
             )
 
             def fake_process(input_path, output_path, overwrite=False):
