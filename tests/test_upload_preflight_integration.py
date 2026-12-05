@@ -31,6 +31,20 @@ class UploadPreflightIntegrationTests(unittest.TestCase):
             preflight=self.preflight,
         )
 
+    def test_upload_service_refuses_unreviewed_queue_job(self):
+        self.database.get_queue_job.return_value["monetization_review_status"] = "pending"
+
+        with self.assertRaisesRegex(PermissionError, "Monetization review is required"):
+            self.service.upload(
+                video_file="candidate.mp4",
+                title="test",
+                job_id=7,
+                owner_id="worker-1",
+            )
+
+        self.uploader.get_channel.assert_not_called()
+        self.resumable.upload.assert_not_called()
+
     def test_preflight_rejection_prevents_resumable_upload(self):
         self.preflight.evaluate.return_value = SimpleNamespace(
             accepted=False,
