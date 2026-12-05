@@ -57,6 +57,18 @@ class QueuePage(QWidget):
         self.database = database or Database()
         self.worker = None
         self.active_job_id = None
+        self.refresh_animation_frames = ["◐", "◓", "◑", "◒"]
+        self.refresh_animation_index = 0
+        self.refresh_animation_active = False
+        self.refresh_animation_timer = QTimer(self)
+        self.refresh_animation_timer.timeout.connect(
+            self.update_refresh_animation
+        )
+        self.refresh_animation_finish_timer = QTimer(self)
+        self.refresh_animation_finish_timer.setSingleShot(True)
+        self.refresh_animation_finish_timer.timeout.connect(
+            self.finish_refresh_animation
+        )
 
         self.setup_ui()
         self.refresh_queue()
@@ -98,7 +110,7 @@ class QueuePage(QWidget):
         )
 
         self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.clicked.connect(self.refresh_queue)
+        self.refresh_button.clicked.connect(self.manual_refresh_queue)
 
         controls.addWidget(self.add_button)
         controls.addWidget(self.process_button)
@@ -458,6 +470,40 @@ class QueuePage(QWidget):
         self.process_button.setEnabled(True)
 
         self.refresh_queue()
+
+    def manual_refresh_queue(self):
+        if self.refresh_animation_active:
+            return
+
+        self.refresh_animation_active = True
+        self.refresh_animation_index = 0
+        self.refresh_button.setEnabled(False)
+        self.refresh_button.setText("◐ Refreshing...")
+        self.status_label.setText("Refreshing queue...")
+        self.refresh_animation_timer.start(120)
+        self.refresh_animation_finish_timer.start(2000)
+
+        # Defer the database refresh by one event-loop turn so Qt can
+        # paint the visible refreshing state before the refresh runs.
+        QTimer.singleShot(0, self.refresh_queue)
+
+    def update_refresh_animation(self):
+        if not self.refresh_animation_active:
+            return
+
+        self.refresh_animation_index = (
+            self.refresh_animation_index + 1
+        ) % len(self.refresh_animation_frames)
+        frame = self.refresh_animation_frames[
+            self.refresh_animation_index
+        ]
+        self.refresh_button.setText(f"{frame} Refreshing...")
+
+    def finish_refresh_animation(self):
+        self.refresh_animation_timer.stop()
+        self.refresh_animation_active = False
+        self.refresh_button.setText("Refresh")
+        self.refresh_button.setEnabled(True)
 
     def refresh_queue(self):
         try:
