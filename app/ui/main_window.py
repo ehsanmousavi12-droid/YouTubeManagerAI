@@ -1064,10 +1064,10 @@ class YouTubeManagerWindow(QMainWindow):
 
         publish_date = QDateEdit()
         publish_date.setCalendarPopup(True)
-        publish_date.setDate(datetime.now().date())
+        publish_date.setDate(QDate.currentDate())
         publish_time = QTimeEdit()
         publish_time.setDisplayFormat("HH:mm")
-        publish_time.setTime(datetime.now().time())
+        publish_time.setTime(QTime.currentTime())
         timezone_input = QLineEdit("UTC")
         random_checkbox = QCheckBox("Choose a random time within an hour window")
         start_hour = QSpinBox()
