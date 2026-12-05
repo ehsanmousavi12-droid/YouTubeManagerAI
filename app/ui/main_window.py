@@ -159,10 +159,7 @@ class QueueProcessingWorker(QThread):
                     schedule_id = entry.get("schedule_id")
                     monetization_block = (
                         isinstance(error, PermissionError)
-                        and (
-                            "Monetization review" in str(error)
-                            or "rejected during monetization review" in str(error)
-                        )
+                        and "monetization review" in str(error).lower()
                     )
                     if schedule_id is not None and not monetization_block:
                         try:
