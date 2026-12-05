@@ -98,7 +98,7 @@ class FFmpegCommandTests(unittest.TestCase):
             output = Path(directory) / "output.mp4"
             source.write_bytes(b"source")
             subtitle.write_text(
-                "1\\n00:00:01,000 --> 00:00:02,000\\nCaption\\n",
+                "1\n00:00:01,000 --> 00:00:02,000\\nCaption\\n",
                 encoding="utf-8",
             )
             validation = MediaValidator.validate_resolution(1280, 720)
