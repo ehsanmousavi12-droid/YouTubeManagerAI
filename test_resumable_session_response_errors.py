@@ -28,11 +28,12 @@ class FakeSessionStore:
     def __init__(self):
         self.saved_sessions = []
 
-    def save_session(self, job_id, session_uri, file_path):
+    def save_session(self, job_id, session_uri, file_path, owner_id=None):
         self.saved_sessions.append({
             "job_id": job_id,
             "session_uri": session_uri,
-            "file_path": file_path
+            "file_path": file_path,
+            "owner_id": owner_id
         })
 
 
@@ -75,7 +76,8 @@ def run_test(test_name, response, expected_error):
             uploader._start_session(
                 1,
                 video_path,
-                create_metadata(test_name)
+                create_metadata(test_name),
+                "session-response-test-owner"
             )
 
         except RuntimeError as error:
