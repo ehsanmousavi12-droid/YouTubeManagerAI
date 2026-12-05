@@ -71,17 +71,37 @@ class ScheduledPublicationRepository:
         publish_at_utc = self._normalize_datetime(publish_at)
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
-            try:
-                cursor = db.execute("""
-                    INSERT INTO scheduled_publications (
-                        queue_job_id, publish_at_utc, timezone_name,
-                        status, created_at, updated_at
-                    ) VALUES (?, ?, ?, 'pending', ?, ?)
-                """, (queue_job_id, publish_at_utc, zone_name, now, now))
-            except sqlite3.IntegrityError as error:
-                raise ScheduledPublicationError(
-                    "A schedule already exists for this queue job."
-                ) from error
+            existing = db.execute("""
+                SELECT schedule_id, status FROM scheduled_publications
+                WHERE queue_job_id = ?
+            """, (queue_job_id,)).fetchone()
+            if existing:
+                if existing["status"] == "pending":
+                    raise ScheduledPublicationError(
+                        "A pending schedule already exists for this queue job."
+                    )
+                if existing["status"] == "dispatched":
+                    raise ScheduledPublicationError(
+                        "This queue job has already been dispatched."
+                    )
+                db.execute("""
+                    UPDATE scheduled_publications
+                    SET publish_at_utc = ?, timezone_name = ?,
+                        status = 'pending', updated_at = ?
+                    WHERE schedule_id = ?
+                """, (publish_at_utc, zone_name, now, existing["schedule_id"]))
+                row = db.execute(
+                    "SELECT * FROM scheduled_publications WHERE schedule_id = ?",
+                    (existing["schedule_id"],),
+                ).fetchone()
+                return dict(row)
+
+            cursor = db.execute("""
+                INSERT INTO scheduled_publications (
+                    queue_job_id, publish_at_utc, timezone_name,
+                    status, created_at, updated_at
+                ) VALUES (?, ?, ?, 'pending', ?, ?)
+            """, (queue_job_id, publish_at_utc, zone_name, now, now))
             row = db.execute(
                 "SELECT * FROM scheduled_publications WHERE schedule_id = ?",
                 (cursor.lastrowid,),
@@ -101,6 +121,14 @@ class ScheduledPublicationRepository:
             rows = db.execute("""
                 SELECT * FROM scheduled_publications
                 WHERE status = 'pending'
+                ORDER BY publish_at_utc ASC, schedule_id ASC
+            """).fetchall()
+            return [dict(row) for row in rows]
+
+    def list_all(self):
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT * FROM scheduled_publications
                 ORDER BY publish_at_utc ASC, schedule_id ASC
             """).fetchall()
             return [dict(row) for row in rows]
