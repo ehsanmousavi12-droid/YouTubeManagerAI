@@ -2,7 +2,8 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+from types import SimpleNamespace
 
 from app.core.ffmpeg_processing import FFmpegProcessor, MediaProcessingError
 from app.core.media_validation import MediaValidator
@@ -43,6 +44,60 @@ class FFmpegCommandTests(unittest.TestCase):
             video.write_bytes(b"test")
             with self.assertRaises(MediaProcessingError):
                 self.processor.process(video, video)
+
+
+    def test_process_verifies_normalized_output_resolution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            output = Path(directory) / "output.mp4"
+            source.write_bytes(b"source")
+            source_validation = MediaValidator.validate_resolution(3840, 2160)
+            output_validation = MediaValidator.validate_resolution(2560, 1440)
+            validator = Mock()
+            validator.validate_file.side_effect = [
+                (None, source_validation),
+                (None, output_validation),
+            ]
+            processor = FFmpegProcessor(
+                ffmpeg_path="ffmpeg-test",
+                validator=validator,
+            )
+
+            def fake_run(command, **kwargs):
+                output.write_bytes(b"normalized")
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with patch("app.core.ffmpeg_processing.subprocess.run", side_effect=fake_run):
+                result = processor.process(source, output)
+
+            self.assertTrue(result.accepted)
+            self.assertTrue(output.is_file())
+            self.assertEqual(validator.validate_file.call_count, 2)
+
+    def test_process_rejects_output_that_still_exceeds_maximum(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            output = Path(directory) / "output.mp4"
+            source.write_bytes(b"source")
+            source_validation = MediaValidator.validate_resolution(3840, 2160)
+            invalid_output = MediaValidator.validate_resolution(3840, 2160)
+            validator = Mock()
+            validator.validate_file.side_effect = [
+                (None, source_validation),
+                (None, invalid_output),
+            ]
+            processor = FFmpegProcessor(
+                ffmpeg_path="ffmpeg-test",
+                validator=validator,
+            )
+
+            def fake_run(command, **kwargs):
+                output.write_bytes(b"not-normalized")
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with patch("app.core.ffmpeg_processing.subprocess.run", side_effect=fake_run):
+                with self.assertRaisesRegex(MediaProcessingError, "1440p"):
+                    processor.process(source, output)
 
     def test_requires_mp4_output(self):
         with tempfile.TemporaryDirectory() as directory:
