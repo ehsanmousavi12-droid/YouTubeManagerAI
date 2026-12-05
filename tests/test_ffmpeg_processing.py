@@ -33,6 +33,23 @@ class FFmpegCommandTests(unittest.TestCase):
         )
         self.assertNotIn("-vf", command)
 
+    def test_builds_command_with_validated_sidecar_subtitle_track(self):
+        validation = MediaValidator.validate_resolution(1280, 720)
+        command = self.processor.build_command(
+            "input.mp4",
+            "output.mp4",
+            validation,
+            subtitle_path="captions.srt",
+            subtitle_language="eng",
+            subtitle_title="English",
+        )
+        self.assertIn("captions.srt", command)
+        self.assertIn("1:0", command)
+        self.assertIn("mov_text", command)
+        self.assertIn("language=eng", command)
+        self.assertIn("title=English", command)
+        self.assertNotIn("-sn", command)
+
     def test_rejects_below_minimum_validation(self):
         validation = MediaValidator.validate_resolution(640, 360)
         with self.assertRaises(MediaProcessingError):
