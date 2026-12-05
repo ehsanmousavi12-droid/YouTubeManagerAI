@@ -150,7 +150,10 @@ def run_test():
 
         queue_job = database.get_queue_job(job_id)
 
-        assert queue_job["status"] == "queued"
+        # The uploader does not own queue lifecycle transitions. The
+        # persistent queue worker handles failure status after this error.
+        assert queue_job["status"] == "uploading"
+        assert queue_job["owner_id"] == owner_id
 
         print("PASS: Maximum retry limit enforced.")
         print("PASS: Six upload attempts made (one plus five retries).")
@@ -158,7 +161,7 @@ def run_test():
         print("PASS: No false completion recorded.")
         print("PASS: Upload session preserved.")
         print("PASS: Server-confirmed progress preserved.")
-        print("PASS: Queue job remains available for recovery.")
+        print("PASS: Queue ownership remains with the active worker.")
 
         print("\nRETRY EXHAUSTION TEST PASSED")
 
