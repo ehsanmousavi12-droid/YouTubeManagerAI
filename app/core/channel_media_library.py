@@ -119,6 +119,15 @@ class ChannelMediaLibrary:
                 CREATE INDEX IF NOT EXISTS idx_cloud_sync_status
                 ON cloud_sync_jobs(status, updated_at)
             """)
+            # A process may exit after marking a job uploading. Requeue it:
+            # S3 object keys are deterministic, so retrying the same object is safe.
+            db.execute("""
+                UPDATE cloud_sync_jobs
+                SET status='queued',
+                    error=COALESCE(error, 'Recovered after an interrupted sync attempt.'),
+                    updated_at=?
+                WHERE status='uploading'
+            """, (self._now(),))
 
     @staticmethod
     def _now() -> str:
@@ -233,6 +242,21 @@ class ChannelMediaLibrary:
                 WHERE profile_id=? AND media_kind=? AND sha256=?
             """, (int(profile_id), media_kind, digest)).fetchone()
             if existing is not None:
+                existing_path = Path(existing["library_path"])
+                if (
+                    not existing_path.is_file()
+                    or self._hash_file(existing_path) != digest
+                ):
+                    existing_path.parent.mkdir(parents=True, exist_ok=True)
+                    temporary = existing_path.with_name(existing_path.name + ".part")
+                    temporary.unlink(missing_ok=True)
+                    try:
+                        shutil.copy2(source, temporary)
+                        if self._hash_file(temporary) != digest:
+                            raise IOError("Repaired library file failed SHA-256 verification.")
+                        temporary.replace(existing_path)
+                    finally:
+                        temporary.unlink(missing_ok=True)
                 if sync_eligible and not existing["sync_eligible"]:
                     db.execute("""
                         UPDATE channel_library_items SET sync_eligible=1
@@ -267,6 +291,53 @@ class ChannelMediaLibrary:
                 SELECT * FROM channel_library_items WHERE item_id=?
             """, (cursor.lastrowid,)).fetchone()
             return self._to_item(row)
+
+    def import_reviewed_queue_job(
+        self,
+        job_id: int,
+        *,
+        workspace_dir: str | Path | None = None,
+        channel_id: str = "",
+        display_name: str = "",
+    ) -> ChannelLibraryItem:
+        """Import only a queue video with a current cleared/approved review.
+
+        The signature algorithm intentionally matches Database's monetization
+        review fingerprint so a changed source cannot inherit old approval.
+        """
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT q.*, p.profile_id, p.display_name, p.youtube_channel_id
+                FROM queue_jobs AS q
+                INNER JOIN channel_profiles AS p ON p.youtube_channel_id=q.channel_id
+                WHERE q.id=?
+            """, (int(job_id),)).fetchone()
+        if row is None:
+            raise ValueError("Reviewed upload job or its channel profile was not found.")
+        if row["monetization_review_status"] not in {"cleared", "approved"}:
+            raise PermissionError("Media must pass Monetization Guardian review before library sync.")
+        source_value = row["source_video_file"] or row["video_file"]
+        source = Path(source_value).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(str(source))
+        stat = source.stat()
+        signature_input = f"{source}|{stat.st_size}|{stat.st_mtime_ns}"
+        current_signature = hashlib.sha256(
+            signature_input.encode("utf-8")
+        ).hexdigest()
+        if current_signature != row["monetization_review_file_signature"]:
+            raise PermissionError(
+                "The source file changed after monetization review; review it again before cloud sync."
+            )
+        return self.add_media(
+            int(row["profile_id"]),
+            source,
+            media_kind="videos",
+            workspace_dir=workspace_dir,
+            channel_id=channel_id or str(row["youtube_channel_id"]),
+            display_name=display_name or str(row["display_name"]),
+            sync_eligible=True,
+        )
 
     def list_items(self, profile_id: int) -> list[ChannelLibraryItem]:
         with self._connect() as db:
