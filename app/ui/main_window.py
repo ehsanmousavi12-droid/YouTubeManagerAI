@@ -124,6 +124,7 @@ class QueueProcessingWorker(QThread):
                 cancel_event=self.cancel_event,
             )
             schedules = ScheduledPublicationRepository(self.database_path)
+            channel_registry = ChannelRegistry(self.database_path)
 
             for entry in self.jobs:
                 if self.cancel_event.is_set():
@@ -133,6 +134,26 @@ class QueueProcessingWorker(QThread):
                     job = database.get_queue_job(job_id)
                     if job is None:
                         raise ValueError("Queue job not found.")
+                    schedule_id = entry.get("schedule_id")
+                    if schedule_id is not None and job.get("channel_id"):
+                        managed_channel = channel_registry.get_by_youtube_channel_id(
+                            job["channel_id"]
+                        )
+                        if (
+                            managed_channel is not None
+                            and not managed_channel.rules.scheduling_enabled
+                        ):
+                            outcomes.append({
+                                "job_id": job_id,
+                                "success": False,
+                                "skipped": True,
+                                "error": (
+                                    "Channel scheduling is disabled by this channel's "
+                                    "saved rules. The schedule remains pending."
+                                ),
+                            })
+                            continue
+
                     if job.get("monetization_review_status", "pending") not in {
                         "cleared", "approved"
                     }:
@@ -1557,6 +1578,21 @@ class YouTubeManagerWindow(QMainWindow):
             return
         job_id = int(job_id_item.text())
         job = self.database.get_queue_job(job_id)
+        if job and job.get("channel_id"):
+            managed_channel = ChannelRegistry(
+                self.database.db_path
+            ).get_by_youtube_channel_id(job["channel_id"])
+            if (
+                managed_channel is not None
+                and not managed_channel.rules.scheduling_enabled
+            ):
+                QMessageBox.warning(
+                    self,
+                    "Scheduling disabled for channel",
+                    "This channel's saved rules disable scheduled publication. "
+                    "Immediate uploads remain available.",
+                )
+                return
         if job.get("monetization_review_status", "pending") not in {"cleared", "approved"}:
             QMessageBox.warning(
                 self,
