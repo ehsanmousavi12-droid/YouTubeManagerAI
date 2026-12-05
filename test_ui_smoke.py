@@ -34,6 +34,23 @@ def main():
         assert window.history_table.rowCount() == 0
         assert window.backup_button.text() == "Create Database Backup"
 
+        linked = database.create_queue_job_with_history(
+            video_file="sample.mp4",
+            title="Queue progress display test",
+            privacy="private"
+        )
+        database.update_upload(
+            linked["upload_id"],
+            status="uploading",
+            progress=42.5
+        )
+        window.queue_page.refresh_queue()
+        assert window.queue_page.queue_table.rowCount() == 1
+        assert (
+            window.queue_page.queue_table.item(0, 3).text()
+            == "42.5%"
+        )
+
         with patch("app.ui.main_window.QMessageBox.information"):
             window.backup_button.click()
 
@@ -50,6 +67,7 @@ def main():
     print("PASS: Main window and all five pages initialize with an isolated database.")
     print("PASS: Dashboard, queue, and history refresh without production data.")
     print("PASS: Settings can create a verified backup of the isolated test database.")
+    print("PASS: Queue progress displays the linked history value.")
 
 
 if __name__ == "__main__":
