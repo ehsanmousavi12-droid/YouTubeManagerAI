@@ -37,7 +37,15 @@ def get_data_directory() -> Path:
 
 
 def get_database_path() -> Path:
-    directory = get_data_directory() / "database"
+    data_directory = get_data_directory()
+    if (
+        not getattr(sys, "frozen", False)
+        and not os.environ.get("YOUTUBE_MANAGER_DATA_DIR")
+        and LEGACY_DEVELOPMENT_DIR.is_dir()
+    ):
+        directory = LEGACY_DEVELOPMENT_DIR / "app" / "database"
+    else:
+        directory = data_directory / "database"
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / "youtube_manager.db"
 
