@@ -171,11 +171,13 @@ class ChannelScheduleDispatchWorkflowTests(unittest.TestCase):
         schedule_repository = Mock()
         outcomes = []
 
-        with patch("app.ui.main_window.Database", return_value=database), \
-             patch("app.ui.main_window.UploadService", return_value=Mock()), \
-             patch("app.ui.main_window.PersistentUploadQueue", return_value=upload_queue), \
-             patch("app.ui.main_window.ScheduledPublicationRepository", return_value=schedule_repository), \
-             patch("app.ui.main_window.ChannelRegistry", return_value=channel_registry):
+        with (
+            patch("app.ui.main_window.Database", return_value=database),
+            patch("app.ui.main_window.UploadService", return_value=Mock()),
+            patch("app.ui.main_window.PersistentUploadQueue", return_value=upload_queue),
+            patch("app.ui.main_window.ScheduledPublicationRepository", return_value=schedule_repository),
+            patch("app.ui.main_window.ChannelRegistry", return_value=channel_registry),
+        ):
             worker = QueueProcessingWorker(
                 str(Path(tempfile.gettempdir()) / "test-db.sqlite"),
                 [{"queue_job_id": 7, "schedule_id": 88}],
