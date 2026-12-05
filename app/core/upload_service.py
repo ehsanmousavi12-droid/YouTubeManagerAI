@@ -189,7 +189,7 @@ class UploadService:
         )
         return evaluation
 
-    def _run_upload_preflight(self, video_file):
+    def _run_upload_preflight(self, video_file, queue_job=None):
         """Validate media and compare it with previously completed uploads."""
         if self.preflight is None:
             from app.core.upload_preflight import UploadPreflight
@@ -200,10 +200,15 @@ class UploadService:
             record for record in records
             if record.get("status") == "completed"
         ]
+        reject_duplicates = True
+        if queue_job is not None:
+            reject_duplicates = self._get_rules_for_queue_job(
+                queue_job
+            ).reject_duplicates
         report = self.preflight.evaluate(
             video_file,
             upload_records=completed_records,
-            reject_duplicates=True,
+            reject_duplicates=reject_duplicates,
         )
         if not report.accepted:
             details = "; ".join(report.errors) or "Preflight validation failed."
@@ -487,7 +492,9 @@ class UploadService:
             source_candidate = queue_job.get("source_video_file") or video_file
             if not Path(source_candidate).expanduser().is_file():
                 source_candidate = video_file
-            preflight_report = self._run_upload_preflight(source_candidate)
+            preflight_report = self._run_upload_preflight(
+                source_candidate, queue_job=queue_job
+            )
             self._enforce_channel_rules(
                 queue_job, preflight_report, source_candidate
             )
