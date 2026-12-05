@@ -586,7 +586,11 @@ class YouTubeManagerWindow(QMainWindow):
         self.pages.addWidget(self.create_history_page())
         self.pages.addWidget(self.create_settings_page())
         self.pages.addWidget(self.create_channel_workspaces_page())
-        self.pages.addWidget(MediaIntakePage(self.database.db_path))
+        self.media_intake_page = MediaIntakePage(self.database.db_path)
+        self.media_intake_page.send_to_upload.connect(
+            self.handle_intake_media_for_upload
+        )
+        self.pages.addWidget(self.media_intake_page)
 
         main_layout.addWidget(sidebar)
         main_layout.addWidget(self.pages)
@@ -792,6 +796,28 @@ class YouTubeManagerWindow(QMainWindow):
 
         layout.addStretch()
         return page
+
+    def handle_intake_media_for_upload(
+        self, media_path: str, suggested_title: str, youtube_channel_id: str,
+    ):
+        self.selected_video_file = media_path
+        self.file_path_label.setText(media_path)
+        self.title_input.setText(suggested_title)
+        channel_index = self.channel_combo.findData(youtube_channel_id)
+        if channel_index >= 0:
+            self.channel_combo.setCurrentIndex(channel_index)
+
+        # Use a broad YouTube category default, while leaving title, description,
+        # tags, privacy, and the monetization-review workflow under user control.
+        category_id = "17" if "soccer" in suggested_title.lower() else "24"
+        category_index = self.category_combo.findData(category_id)
+        if category_index >= 0:
+            self.category_combo.setCurrentIndex(category_index)
+        self.upload_status_label.setText(
+            "Media received from Intake. Review metadata, privacy, and channel; "
+            "the existing monetization approval gate remains mandatory."
+        )
+        self.pages.setCurrentIndex(1)
 
     def select_video_file(self):
         file_path, _ = QFileDialog.getOpenFileName(
