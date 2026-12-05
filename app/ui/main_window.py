@@ -28,6 +28,8 @@ from app.database.database import Database
 from app.core.upload_history import UploadHistory
 from app.core.youtube_uploader import YouTubeUploader
 from app.core.upload_service import UploadService
+from app.core.backup_manager import SQLiteBackupManager
+from app.core.data_exchange import build_export_payload, export_to_json
 
 
 class UploadWorker(QThread):
@@ -836,8 +838,91 @@ class YouTubeManagerWindow(QMainWindow):
         card_layout.addWidget(self.connect_button)
 
         layout.addWidget(account_card)
+
+        data_card = QFrame()
+        data_card.setObjectName("SettingsCard")
+        data_layout = QVBoxLayout(data_card)
+        data_layout.setContentsMargins(22, 22, 22, 22)
+        data_layout.setSpacing(12)
+
+        data_title = QLabel("Data Backup and Export")
+        data_title.setStyleSheet("font-size: 16pt; font-weight: bold;")
+        data_layout.addWidget(data_title)
+
+        data_description = QLabel(
+            "Create a verified local database backup or export upload history "
+            "and queue records as portable JSON. OAuth tokens and resumable "
+            "session secrets are excluded."
+        )
+        data_description.setWordWrap(True)
+        data_description.setStyleSheet("color: #999999;")
+        data_layout.addWidget(data_description)
+
+        backup_button = QPushButton("Create Verified Database Backup")
+        backup_button.setObjectName("PrimaryButton")
+        backup_button.clicked.connect(self.create_database_backup)
+        data_layout.addWidget(backup_button)
+
+        export_button = QPushButton("Export Main Data to JSON")
+        export_button.setObjectName("PrimaryButton")
+        export_button.clicked.connect(self.export_main_data)
+        data_layout.addWidget(export_button)
+
+        layout.addWidget(data_card)
         layout.addStretch()
         return page
+
+    def create_database_backup(self):
+        try:
+            backup_directory = os.path.join(
+                os.path.dirname(self.database.db_path),
+                "backups",
+            )
+            manager = SQLiteBackupManager(
+                self.database.db_path,
+                backup_directory,
+            )
+            backup_path = manager.create_backup("manual")
+            QMessageBox.information(
+                self,
+                "Backup verified",
+                f"Database backup created and integrity-checked:\n{backup_path}",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Backup failed",
+                f"Could not create database backup:\n{error}",
+            )
+
+    def export_main_data(self):
+        target_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export YouTube Manager AI Main Data",
+            "youtube_manager_main_data.json",
+            "JSON files (*.json)",
+        )
+        if not target_path:
+            return
+
+        try:
+            uploads = self.database.get_all_uploads(limit=1000000)
+            queue_jobs = self.database.get_all_queue_jobs(limit=1000000)
+            payload = build_export_payload(uploads, queue_jobs)
+            json_text = export_to_json(payload)
+            with open(target_path, "w", encoding="utf-8") as export_file:
+                export_file.write(json_text)
+            QMessageBox.information(
+                self,
+                "Export completed",
+                f"Main data exported successfully:\n{target_path}",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Export failed",
+                f"Could not export main data:\n{error}",
+            )
 
     def refresh_token_status(self):
         token_path = os.path.join(
