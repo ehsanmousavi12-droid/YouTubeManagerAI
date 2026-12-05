@@ -15,6 +15,7 @@ from app.core.app_paths import (
     get_database_path,
     get_oauth_token_path,
     get_ffmpeg_executable,
+    get_google_client_secret_path,
 )
 
 
@@ -93,6 +94,8 @@ class AppPathsTests(unittest.TestCase):
                 db.commit()
             legacy_token = legacy / "oauth_token.json"
             legacy_token.write_text('{"refresh_token":"test"}', encoding="utf-8")
+            legacy_secret = legacy / "client_secret.json"
+            legacy_secret.write_text('{"installed":{}}', encoding="utf-8")
 
             with patch.object(app_paths, "LEGACY_DEVELOPMENT_DIR", legacy):
                 with patch.dict(os.environ, {
@@ -102,8 +105,13 @@ class AppPathsTests(unittest.TestCase):
                     with patch.object(sys, "frozen", True, create=True):
                         migrated_db = get_database_path()
                         migrated_token = get_oauth_token_path()
+                        migrated_secret = get_google_client_secret_path()
 
             self.assertTrue(migrated_db.is_file())
+            self.assertEqual(
+                migrated_secret.read_text(encoding="utf-8"),
+                '{"installed":{}}',
+            )
             self.assertEqual(
                 migrated_token.read_text(encoding="utf-8"),
                 '{"refresh_token":"test"}',
