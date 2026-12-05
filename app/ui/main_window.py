@@ -935,6 +935,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.upload_progress.setValue(100)
         self.upload_status_label.setText("Upload completed.")
 
+        self.refresh_queue()
         self.refresh_history()
         self.refresh_dashboard()
 
@@ -971,6 +972,7 @@ class YouTubeManagerWindow(QMainWindow):
             if cancelled
             else "Upload failed."
         )
+        self.refresh_queue()
         self.refresh_history()
         self.refresh_dashboard()
 
@@ -1253,7 +1255,10 @@ class YouTubeManagerWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Added to queue",
-                f"Job {result['job_id']} is saved and has not been uploaded.",
+                (
+                    f"Job {result['job_id']} is saved. Complete its "
+                    "monetization review before scheduling or uploading."
+                ),
             )
         except Exception as error:
             QMessageBox.critical(self, "Could not add to queue", str(error))
