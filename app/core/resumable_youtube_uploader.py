@@ -10,6 +10,7 @@ from google.oauth2.credentials import Credentials
 from requests.exceptions import RequestException
 
 from app.database.upload_session_store import UploadSessionStore
+from app.core.paths import get_token_path
 
 
 logger = logging.getLogger(__name__)
@@ -24,11 +25,11 @@ class ResumableYouTubeUploader:
 
     def __init__(
         self,
-        token_file=r"G:\YouTubeManagerAI\development\oauth_token.json",
+        token_file=None,
         session_store=None,
         http_session=None
     ):
-        self.token_file = token_file
+        self.token_file = token_file or get_token_path()
         self.session_store = session_store or UploadSessionStore()
         self.credentials = None
         self.last_saved_token = None
