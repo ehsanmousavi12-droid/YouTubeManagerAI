@@ -78,13 +78,13 @@ class UploadWorker(QThread):
 
 class YouTubeManagerWindow(QMainWindow):
 
-    def __init__(self):
+    def __init__(self, database=None):
         super().__init__()
 
         self.setWindowTitle("YouTube Manager AI")
         self.resize(1250, 780)
 
-        self.database = Database()
+        self.database = database or Database()
         self.upload_history = UploadHistory(self.database)
         self.upload_worker = None
         self.selected_video_file = ""
