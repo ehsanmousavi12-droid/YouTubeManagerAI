@@ -62,7 +62,7 @@ class MainDataImporterTests(unittest.TestCase):
         result = self.importer.import_payload(self.payload)
         self.assertEqual(result["queue_jobs_inserted"], 1)
         self.assertEqual(result["upload_history_inserted"], 1)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             job_id = db.execute("SELECT id FROM queue_jobs").fetchone()[0]
             linked_id = db.execute("SELECT queue_job_id FROM upload_history").fetchone()[0]
             self.assertEqual(job_id, linked_id)
