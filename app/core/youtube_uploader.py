@@ -3,6 +3,10 @@ import os
 import time
 import logging
 import tempfile
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
 
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
@@ -55,11 +59,20 @@ class YouTubeUploader:
                 os.remove(temporary_path)
             raise
 
-    def authorize_interactively(self, client_secret_file, port=0, timeout=120):
+    def authorize_interactively(
+        self,
+        client_secret_file,
+        port=0,
+        timeout=120,
+        cancel_event=None
+    ):
         if not client_secret_file or not os.path.isfile(client_secret_file):
             raise FileNotFoundError(
                 "Select a valid Google OAuth desktop client JSON file."
             )
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Google authorization was cancelled.")
 
         from google_auth_oauthlib.flow import InstalledAppFlow
 
@@ -67,35 +80,99 @@ class YouTubeUploader:
             client_secret_file,
             scopes=self.SCOPES
         )
+        callback = {}
 
-        credentials = flow.run_local_server(
-            host="localhost",
-            port=port,
-            prompt="consent",
-            access_type="offline",
-            include_granted_scopes="true",
-            authorization_prompt_message=(
-                "Complete Google authorization in your browser. "
-                "If the browser does not open, visit: {url}"
-            ),
-            success_message=(
-                "YouTube Manager AI is connected. You may close this tab."
-            ),
-            timeout=timeout
-        )
+        class OAuthCallbackHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                query = parse_qs(urlparse(self.path).query)
+                if "code" not in query and "error" not in query:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
 
-        if not credentials.valid:
-            raise RuntimeError(
-                "Google authorization completed but credentials are invalid."
+                callback["authorization_response"] = (
+                    f"http://localhost:{self.server.server_port}{self.path}"
+                )
+
+                page = (
+                    "<html><head><title>YouTube Manager AI</title></head>"
+                    "<body><h2>Authorization response received</h2>"
+                    "<p>Return to YouTube Manager AI to finish connecting.</p>"
+                    "</body></html>"
+                ).encode("utf-8")
+
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+
+            def log_message(self, format_string, *args):
+                # Do not log callback URLs, authorization codes, or tokens.
+                return
+
+        server = HTTPServer(("localhost", port), OAuthCallbackHandler)
+        server.timeout = 0.25
+        flow.redirect_uri = f"http://localhost:{server.server_port}/"
+
+        try:
+            authorization_url, _ = flow.authorization_url(
+                prompt="consent",
+                access_type="offline",
+                include_granted_scopes="true"
             )
 
-        self._save_credentials(credentials)
-        self.youtube = build(
-            "youtube",
-            "v3",
-            credentials=credentials
-        )
-        return True
+            if not webbrowser.open(
+                authorization_url,
+                new=1,
+                autoraise=True
+            ):
+                raise RuntimeError(
+                    "Could not open the browser. Check your default browser "
+                    "settings and try again."
+                )
+
+            deadline = time.monotonic() + timeout
+            while "authorization_response" not in callback:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError(
+                        "Google authorization was cancelled."
+                    )
+
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        "Google authorization timed out. Check your internet "
+                        "connection and try again."
+                    )
+
+                server.handle_request()
+
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Google authorization was cancelled.")
+
+            flow.fetch_token(
+                authorization_response=callback["authorization_response"]
+            )
+            credentials = flow.credentials
+
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Google authorization was cancelled.")
+
+            if not credentials.valid:
+                raise RuntimeError(
+                    "Google authorization completed but credentials are invalid."
+                )
+
+            self._save_credentials(credentials)
+            self.youtube = build(
+                "youtube",
+                "v3",
+                credentials=credentials
+            )
+            return True
+
+        finally:
+            server.server_close()
 
     def authenticate(self):
         if not os.path.exists(self.token_file):
