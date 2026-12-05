@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import mimetypes
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -128,17 +128,24 @@ class S3CompatibleStorageClient:
         object_key = self._object_key(key)
         target = Path(destination).expanduser().resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".download.tmp")
+        temporary.unlink(missing_ok=True)
         try:
             self.client.download_file(
                 self.config.bucket,
                 object_key,
-                str(target),
+                str(temporary),
             )
+            if not temporary.is_file():
+                raise StorageOperationError(
+                    "Storage provider did not create the downloaded file."
+                )
+            temporary.replace(target)
         except Exception as error:
-            target.unlink(missing_ok=True)
+            temporary.unlink(missing_ok=True)
+            if isinstance(error, StorageOperationError):
+                raise
             raise StorageOperationError("Cloud download failed.") from error
-        if not target.is_file():
-            raise StorageOperationError("Storage provider did not create the downloaded file.")
         return target
 
     def list_objects(self, prefix: str = "") -> list[dict[str, Any]]:
