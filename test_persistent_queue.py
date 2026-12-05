@@ -97,7 +97,7 @@ def main():
     try:
         queue.retry_failed_job(id2)
     except RuntimeError as error:
-        assert "temporarily disabled" in str(error)
+        assert "cannot be retried safely" in str(error)
     else:
         raise AssertionError(
             "A failed job was retried without reconciliation."
