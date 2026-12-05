@@ -24,7 +24,8 @@ class FakeDatabase:
 class UploadServiceEnqueueTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
-        self.video = Path(self.tempdir.name) / "clip.mp4"
+        self.root = Path(self.tempdir.name)
+        self.video = self.root / "clip.mp4"
         self.video.write_bytes(b"test-video")
         self.database = FakeDatabase()
         self.database.db_path = self.root / "app.sqlite3"
