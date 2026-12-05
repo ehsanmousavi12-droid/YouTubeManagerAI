@@ -177,6 +177,15 @@ class PersistentUploadQueue:
                 raise ValueError(
                     "Only queued jobs can be processed directly."
                 )
+            review_status = job.get("monetization_review_status", "pending")
+            if review_status not in {"cleared", "approved"}:
+                if review_status == "rejected":
+                    raise PermissionError(
+                        "This video was rejected during monetization review."
+                    )
+                raise PermissionError(
+                    "Monetization review is required before this video can upload."
+                )
             result = self._process_job(
                 job,
                 progress_callback=progress_callback
