@@ -25,7 +25,7 @@ class ResumableYouTubeUploader:
 
     def __init__(
         self,
-        token_file=r"G:\YouTubeManagerAI\development\oauth_token.json",
+        token_file=None,
         session_store=None,
         http_session=None
     ):
