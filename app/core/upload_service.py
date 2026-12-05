@@ -288,9 +288,12 @@ class UploadService:
                 clear_error=True
             )
 
-            preflight_report = self._run_upload_preflight(video_file)
+            source_candidate = queue_job.get("source_video_file") or video_file
+            if not Path(source_candidate).expanduser().is_file():
+                source_candidate = video_file
+            preflight_report = self._run_upload_preflight(source_candidate)
             video_file = self._prepare_media_for_upload(
-                video_file, preflight_report, job_id, owner_id
+                source_candidate, preflight_report, job_id, owner_id
             )
 
             def report_progress(percentage):
