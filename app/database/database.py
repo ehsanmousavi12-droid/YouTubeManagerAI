@@ -999,6 +999,7 @@ class Database:
                     os.remove(sidecar)
 
             os.replace(temporary_path, self.db_path)
+            self.initialize()
             return safety_backup_path
 
         except Exception:
