@@ -8,6 +8,7 @@ from app.core import paths
 
 def test_frozen_application_uses_local_app_data():
     original_override = os.environ.get("YOUTUBE_MANAGER_AI_DATA_DIR")
+    original_local_app_data = os.environ.get("LOCALAPPDATA")
 
     try:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -28,6 +29,11 @@ def test_frozen_application_uses_local_app_data():
             os.environ.pop("YOUTUBE_MANAGER_AI_DATA_DIR", None)
         else:
             os.environ["YOUTUBE_MANAGER_AI_DATA_DIR"] = original_override
+
+        if original_local_app_data is None:
+            os.environ.pop("LOCALAPPDATA", None)
+        else:
+            os.environ["LOCALAPPDATA"] = original_local_app_data
 
 
 if __name__ == "__main__":
