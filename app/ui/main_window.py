@@ -56,7 +56,7 @@ from app.core.channel_workspaces import (
     CATEGORY_LABELS,
     ChannelWorkspaceRegistry,
 )
-from app.core.app_paths import get_data_directory
+from app.core.app_paths import get_data_directory, get_oauth_token_path
 from app.core.youtube_channel_manager import YouTubeChannelManager
 from app.core.s3_storage import S3CompatibleStorageClient, S3StorageConfig
 from datetime import datetime
@@ -158,7 +158,10 @@ class QueueProcessingWorker(QThread):
                     schedule_id = entry.get("schedule_id")
                     if schedule_id is not None:
                         try:
-                            schedules.set_status(schedule_id, "failed")
+                            schedules.set_status(
+                                schedule_id,
+                                "cancelled" if isinstance(error, InterruptedError) else "failed",
+                            )
                         except Exception as status_error:
                             error.add_note(
                                 f"Could not mark schedule as failed: {status_error}"
@@ -2623,12 +2626,9 @@ class YouTubeManagerWindow(QMainWindow):
             )
 
     def refresh_token_status(self):
-        token_path = os.path.join(
-            r"G:\YouTubeManagerAI\development",
-            "oauth_token.json",
-        )
+        token_path = get_oauth_token_path()
 
-        if os.path.exists(token_path):
+        if token_path.is_file():
             self.token_status_label.setText("OAuth token: Found")
         else:
             self.token_status_label.setText(
