@@ -46,12 +46,13 @@ jobs:
           set -euo pipefail
           test_workspace="$RUNNER_TEMP/youtube-manager-ai-tests"
           mkdir -p "$test_workspace"
-          cd "$test_workspace"
 
           for test_file in "$GITHUB_WORKSPACE"/test_*.py; do
             test_name="$(basename "$test_file")"
+            test_dir="$test_workspace/${test_name%.py}"
+            mkdir -p "$test_dir"
 
             echo "::group::Running $test_name"
-            python "$test_file"
+            (cd "$test_dir" && python "$test_file")
             echo "::endgroup::"
           done
