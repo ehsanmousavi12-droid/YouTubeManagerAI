@@ -51,6 +51,7 @@ from app.core.github_data_sync import GitHubDataSyncClient
 from app.core.channel_profiles import ChannelProfileRegistry
 from app.core.channel_workspaces import (
     CHANNEL_CATEGORY_PRESETS,
+    CATEGORY_LABELS,
     ChannelWorkspaceRegistry,
 )
 from app.core.app_paths import get_data_directory
@@ -1002,7 +1003,7 @@ class YouTubeManagerWindow(QMainWindow):
                 values = [
                     str(job.get("id", "")),
                     str(job.get("title", "")),
-                    str(job.get("category_key") or "uncategorized"),
+                    CATEGORY_LABELS.get(job.get("category_key"), "Uncategorized"),
                     str(job.get("status", "")),
                     str(job.get("channel_id") or "Default"),
                     str(job.get("video_file", "")),
@@ -2418,7 +2419,7 @@ class YouTubeManagerWindow(QMainWindow):
                 values = [
                     str(upload["id"]),
                     title,
-                    str(upload.get("category_key") or "uncategorized"),
+                    CATEGORY_LABELS.get(upload.get("category_key"), "Uncategorized"),
                     status,
                     f"{progress}%",
                     privacy,
