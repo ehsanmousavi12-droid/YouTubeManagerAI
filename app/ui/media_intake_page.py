@@ -55,8 +55,7 @@ class MediaIntakePage(QWidget):
 
         description = QLabel(
             "Register Instagram post/reel URLs for a selected channel or import "
-            "local video files into that channel's incoming workspace. URL registration "
-            "does not download the media yet."
+            "local video files into that channel's incoming workspace. URL registration is separate; select a registered row and press Download Selected Instagram."
         )
         description.setWordWrap(True)
         description.setStyleSheet("color: #999999;")
@@ -146,7 +145,7 @@ class MediaIntakePage(QWidget):
             )
             self.status_label.setText(
                 f"Registered intake #{item.intake_id} as {item.status}. "
-                "The source is queued for acquisition; no download was performed."
+                "The source is registered. Use Download Selected Instagram to attempt acquisition."
             )
             self.url_input.clear()
             self.refresh_items()
