@@ -57,8 +57,12 @@ def test_new_upload():
 
     job_id = db.create_queue_job(
         video_file=os.path.abspath(TEST_VIDEO),
-        title="New Upload Test"
+        title="New Upload Test",
+        owner_id=owner_id
     )
+
+    owner_id = "new-upload-test-owner"
+    assert db.claim_queue_job(job_id, owner_id)
 
     fake_http = FakeHTTP([
         FakeResponse(
@@ -111,8 +115,12 @@ def test_resume_upload():
 
     job_id = db.create_queue_job(
         video_file=os.path.abspath(TEST_VIDEO),
-        title="Resume Upload Test"
+        title="Resume Upload Test",
+        owner_id=owner_id
     )
+
+    owner_id = "resume-upload-test-owner"
+    assert db.claim_queue_job(job_id, owner_id)
 
     session_uri = (
         "https://upload.youtube.test/session/resume"
@@ -121,10 +129,11 @@ def test_resume_upload():
     store.save_session(
         job_id,
         session_uri,
-        TEST_VIDEO
+        TEST_VIDEO,
+        owner_id=owner_id
     )
 
-    store.update_progress(job_id, 5)
+    store.update_progress(job_id, 5, owner_id=owner_id)
 
     fake_http = FakeHTTP([
         FakeResponse(
