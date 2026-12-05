@@ -36,6 +36,7 @@ class DatabaseMediaPathTests(unittest.TestCase):
         history = self.database.get_upload_for_queue_job(job_id)
         self.assertEqual(job["video_file"], processed)
         self.assertEqual(job["source_video_file"], original)
+        self.assertEqual(job["channel_id"], "channel-1")
         self.assertEqual(history["file_path"], original)
 
     def test_media_path_update_requires_current_worker_owner(self):
