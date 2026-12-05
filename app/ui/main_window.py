@@ -232,6 +232,8 @@ class ChannelConnectionTestWorker(QThread):
             return "Credentials not found in Windows Credential Manager"
 
         config_data = json.loads(saved)
+        if config_data.get("provider_key") != workspace.storage_provider_key:
+            return "Credentials were saved for a different cloud provider"
         config = S3StorageConfig(
             provider_key=workspace.storage_provider_key,
             endpoint_url=config_data.get("endpoint_url", ""),
@@ -2069,6 +2071,7 @@ class YouTubeManagerWindow(QMainWindow):
             if new_access_key and new_secret_key:
                 cloud_config["access_key"] = new_access_key
                 cloud_config["secret_key"] = new_secret_key
+            cloud_config["provider_key"] = provider_key
             cloud_config["endpoint_url"] = (
                 self.workspace_endpoint_input.text().strip()
             )
