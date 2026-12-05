@@ -1,5 +1,6 @@
 """Tests for transactional merge importing main-data payloads."""
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ class MainDataImporterTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
         self.path = Path(self.tempdir.name) / "db.sqlite3"
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""
                 CREATE TABLE queue_jobs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
