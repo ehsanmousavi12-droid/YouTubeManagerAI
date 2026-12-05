@@ -216,7 +216,6 @@ class ChannelMediaLibrary:
         workspace_dir: str | Path | None = None,
         channel_id: str = "",
         display_name: str = "",
-        sync_eligible: bool = False,
     ) -> ChannelLibraryItem:
         if media_kind not in _LIBRARY_KINDS:
             raise ValueError(f"Unsupported library media kind: {media_kind}")
@@ -257,14 +256,6 @@ class ChannelMediaLibrary:
                         temporary.replace(existing_path)
                     finally:
                         temporary.unlink(missing_ok=True)
-                if sync_eligible and not existing["sync_eligible"]:
-                    db.execute("""
-                        UPDATE channel_library_items SET sync_eligible=1
-                        WHERE item_id=?
-                    """, (int(existing["item_id"]),))
-                    existing = db.execute("""
-                        SELECT * FROM channel_library_items WHERE item_id=?
-                    """, (int(existing["item_id"]),)).fetchone()
                 return self._to_item(existing)
 
             if source != destination and not destination.exists():
@@ -285,7 +276,7 @@ class ChannelMediaLibrary:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 int(profile_id), media_kind, str(source), str(destination),
-                digest, size, int(bool(sync_eligible)), now,
+                digest, size, 0, now,
             ))
             row = db.execute("""
                 SELECT * FROM channel_library_items WHERE item_id=?
@@ -329,15 +320,23 @@ class ChannelMediaLibrary:
             raise PermissionError(
                 "The source file changed after monetization review; review it again before cloud sync."
             )
-        return self.add_media(
+        item = self.add_media(
             int(row["profile_id"]),
             source,
             media_kind="videos",
             workspace_dir=workspace_dir,
             channel_id=channel_id or str(row["youtube_channel_id"]),
             display_name=display_name or str(row["display_name"]),
-            sync_eligible=True,
         )
+        with self._connect() as db:
+            db.execute("""
+                UPDATE channel_library_items SET sync_eligible=1
+                WHERE item_id=?
+            """, (item.item_id,))
+            approved = db.execute("""
+                SELECT * FROM channel_library_items WHERE item_id=?
+            """, (item.item_id,)).fetchone()
+            return self._to_item(approved)
 
     def list_items(self, profile_id: int) -> list[ChannelLibraryItem]:
         with self._connect() as db:
@@ -346,18 +345,6 @@ class ChannelMediaLibrary:
                 WHERE profile_id=? ORDER BY created_at DESC, item_id DESC
             """, (int(profile_id),)).fetchall()
             return [self._to_item(row) for row in rows]
-
-    def set_sync_eligible(self, item_id: int, eligible: bool) -> ChannelLibraryItem:
-        with self._connect() as db:
-            cursor = db.execute("""
-                UPDATE channel_library_items SET sync_eligible=? WHERE item_id=?
-            """, (int(bool(eligible)), int(item_id)))
-            if cursor.rowcount != 1:
-                raise ValueError("Library item not found.")
-            row = db.execute("""
-                SELECT * FROM channel_library_items WHERE item_id=?
-            """, (int(item_id),)).fetchone()
-            return self._to_item(row)
 
     def enqueue_sync(
         self,
