@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.database.database import Database
-from app.ui.main_window import YouTubeManagerWindow
+from app.ui.main_window import (\n    GoogleAuthorizationDialog,\n    YouTubeConnectionWorker,\n    YouTubeManagerWindow,\n)
 
 
 def main():
@@ -19,6 +19,12 @@ def main():
         )
 
         window = YouTubeManagerWindow(database=database)
+
+        auth_worker = YouTubeConnectionWorker()
+        auth_dialog = GoogleAuthorizationDialog(auth_worker, window)
+        auth_dialog.show()
+        auth_dialog.close()
+        assert auth_worker.cancel_event.is_set()
 
         assert window.pages.count() == 5
         assert window.queue_page.database is database
