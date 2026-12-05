@@ -115,7 +115,7 @@ class MediaIntakeTests(unittest.TestCase):
         self.assertTrue(Path(updated.media_path).exists())
         self.assertEqual(updated.sha256, self.service._sha256_file(downloaded))
 
-    def test_failed_download_remains_pending_and_can_be_retried(self):
+    def test_failed_download_is_persisted_and_can_be_retried(self):
         item = self.service.register_instagram_url(
             "https://instagram.com/reel/RETRY123/",
             profile_id=self.channel.profile.profile_id,
@@ -124,17 +124,34 @@ class MediaIntakeTests(unittest.TestCase):
         invalid.write_text("not media", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "unsupported file type"):
             self.service.mark_downloaded(item.intake_id, invalid)
-        still_pending = next(
+
+        failed = self.service.mark_download_failed(
+            item.intake_id, "The current Instagram extractor cannot access this post."
+        )
+        self.assertEqual(failed.status, "download_failed")
+        self.assertIn("cannot access", failed.error_message)
+        persisted = next(
             record for record in self.service.list_items()
             if record.intake_id == item.intake_id
         )
-        self.assertEqual(still_pending.status, "pending_download")
+        self.assertEqual(persisted.status, "download_failed")
+        self.assertEqual(persisted.error_message, failed.error_message)
 
         valid = self.root / "retry.mp4"
         valid.write_bytes(b"retry success")
         recovered = self.service.mark_downloaded(item.intake_id, valid)
         self.assertEqual(recovered.status, "received")
+        self.assertIsNone(recovered.error_message)
         self.assertTrue(Path(recovered.media_path).is_file())
+
+    def test_local_intake_cannot_be_marked_as_instagram_download_failure(self):
+        source = self.root / "local.mp4"
+        source.write_bytes(b"local video")
+        item = self.service.intake_local_file(
+            source, profile_id=self.channel.profile.profile_id,
+        )
+        with self.assertRaisesRegex(ValueError, "Only Instagram"):
+            self.service.mark_download_failed(item.intake_id, "not applicable")
 
     def test_category_must_match_channel_workspace(self):
         with self.assertRaisesRegex(ValueError, "match"):
