@@ -5,6 +5,9 @@ import unittest
 from pathlib import Path
 
 from app.core.channel_media_library import ChannelMediaLibrary
+from app.core.channel_profiles import ChannelProfileRegistry
+from app.core.monetization_risk_checker import MonetizationRiskChecker
+from app.database.database import Database
 
 
 class FakeStorage:
@@ -28,13 +31,58 @@ class ChannelMediaLibraryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
+        self.database_path = self.root / "manager.db"
+        self.database = Database(self.database_path)
+        self.profiles = ChannelProfileRegistry(self.database_path)
+        self.profile = self.profiles.register(
+            "Test Channel", "UC_test_channel", "tokens/test.json"
+        )
         self.library = ChannelMediaLibrary(
-            self.root / "manager.db",
+            self.database_path,
             self.root / "channels",
         )
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def make_reviewed_item(self, source):
+        job_id = self.database.create_queue_job(
+            video_file=str(source),
+            title="Reviewed source video",
+            channel_id=self.profile.youtube_channel_id,
+            category_key="funny_animals",
+        )
+        inputs = {"footage_source": "original"}
+        report = MonetizationRiskChecker().evaluate(
+            title="Reviewed source video",
+            footage_source="original",
+        )
+        report_data = {
+            "overall_level": report.overall_level.value,
+            "findings": [
+                {
+                    "key": item.key,
+                    "level": item.level.value,
+                    "message": item.message,
+                    "recommendation": item.recommendation,
+                }
+                for item in report.findings
+            ],
+            "disclaimer": report.disclaimer,
+        }
+        review_status = (
+            "approved"
+            if report.overall_level.value in {"high", "unknown"}
+            else "cleared"
+        )
+        self.database.save_monetization_review(
+            job_id,
+            report.overall_level.value,
+            report_data,
+            inputs,
+            review_status,
+        )
+        return self.library.import_reviewed_queue_job(job_id)
 
     def make_source(self, name="clip.mp4", payload=b"video payload"):
         path = self.root / name
@@ -90,9 +138,47 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.library.add_media(1, self.root / "missing.mp4")
 
+    def test_import_requires_current_guardian_review(self):
+        source = self.make_source()
+        job_id = self.database.create_queue_job(
+            video_file=str(source),
+            title="Not reviewed",
+            channel_id=self.profile.youtube_channel_id,
+        )
+        with self.assertRaisesRegex(PermissionError, "must pass Monetization Guardian"):
+            self.library.import_reviewed_queue_job(job_id)
+
+    def test_reviewed_file_cannot_be_changed_before_library_import(self):
+        source = self.make_source()
+        job_id = self.database.create_queue_job(
+            video_file=str(source),
+            title="Reviewed source video",
+            channel_id=self.profile.youtube_channel_id,
+        )
+        inputs = {"footage_source": "original"}
+        report = MonetizationRiskChecker().evaluate(
+            title="Reviewed source video", footage_source="original"
+        )
+        report_data = {
+            "overall_level": report.overall_level.value,
+            "findings": [
+                {"key": item.key, "level": item.level.value,
+                 "message": item.message, "recommendation": item.recommendation}
+                for item in report.findings
+            ],
+            "disclaimer": report.disclaimer,
+        }
+        status = "approved" if report.overall_level.value in {"high", "unknown"} else "cleared"
+        self.database.save_monetization_review(
+            job_id, report.overall_level.value, report_data, inputs, status
+        )
+        source.write_bytes(b"changed after review")
+        with self.assertRaisesRegex(PermissionError, "changed after monetization review"):
+            self.library.import_reviewed_queue_job(job_id)
+
     def test_cloud_sync_requires_explicit_opt_in_or_manual_request(self):
         source = self.make_source()
-        item = self.library.add_media(1, source, sync_eligible=True)
+        item = self.make_reviewed_item(source)
         with self.assertRaisesRegex(PermissionError, "explicit sync request"):
             self.library.enqueue_sync(
                 item.item_id,
@@ -109,7 +195,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
 
     def test_cloud_sync_requires_item_eligibility(self):
         source = self.make_source()
-        item = self.library.add_media(1, source, sync_eligible=False)
+        item = self.library.add_media(1, source)
         with self.assertRaisesRegex(PermissionError, "not been approved"):
             self.library.enqueue_sync(
                 item.item_id,
@@ -120,7 +206,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
 
     def test_telegram_and_youtube_are_rejected_for_persistent_sync(self):
         source = self.make_source()
-        item = self.library.add_media(1, source, sync_eligible=True)
+        item = self.make_reviewed_item(source)
         for provider in ("telegram", "youtube"):
             with self.assertRaisesRegex(ValueError, "not approved"):
                 self.library.enqueue_sync(
