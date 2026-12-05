@@ -47,7 +47,7 @@ class MainDataImporterTests(unittest.TestCase):
                 "queue_job_id": 12, "owner_id": "SECRET",
             }],
             "queue_jobs": [{
-                "id": 12, "video_file": "A.mp4", "source_video_file": "A.mp4", "title": "Title A",
+                "id": 12, "video_file": "A.mp4", "source_video_file": "A.mp4", "channel_id": "chan", "title": "Title A",
                 "description": "Desc", "category_id": "22", "privacy": "private",
                 "tags": ["test"], "status": "completed", "result": {"video_id": "vid-a"},
                 "error": None, "created_at": "2026-12-01", "updated_at": "2026-12-02",
@@ -66,6 +66,10 @@ class MainDataImporterTests(unittest.TestCase):
             job_id = db.execute("SELECT id FROM queue_jobs").fetchone()[0]
             linked_id = db.execute("SELECT queue_job_id FROM upload_history").fetchone()[0]
             self.assertEqual(job_id, linked_id)
+            self.assertEqual(
+                db.execute("SELECT channel_id FROM queue_jobs").fetchone()[0],
+                "chan",
+            )
 
     def test_repeated_import_is_idempotent(self):
         self.importer.import_payload(self.payload)
