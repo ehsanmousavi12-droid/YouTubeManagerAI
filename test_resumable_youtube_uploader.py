@@ -57,8 +57,7 @@ def test_new_upload():
 
     job_id = db.create_queue_job(
         video_file=os.path.abspath(TEST_VIDEO),
-        title="New Upload Test",
-        owner_id=owner_id
+        title="New Upload Test"
     )
 
     owner_id = "new-upload-test-owner"
@@ -88,7 +87,8 @@ def test_new_upload():
     result = uploader.upload(
         job_id=job_id,
         video_file=TEST_VIDEO,
-        title="New Upload Test"
+        title="New Upload Test",
+        owner_id=owner_id
     )
 
     assert result["id"] == "TEST_VIDEO_001"
@@ -115,8 +115,7 @@ def test_resume_upload():
 
     job_id = db.create_queue_job(
         video_file=os.path.abspath(TEST_VIDEO),
-        title="Resume Upload Test",
-        owner_id=owner_id
+        title="Resume Upload Test"
     )
 
     owner_id = "resume-upload-test-owner"
@@ -154,7 +153,8 @@ def test_resume_upload():
     result = uploader.upload(
         job_id=job_id,
         video_file=TEST_VIDEO,
-        title="Resume Upload Test"
+        title="Resume Upload Test",
+        owner_id=owner_id
     )
 
     assert result["id"] == "TEST_VIDEO_002"
