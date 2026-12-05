@@ -5,8 +5,9 @@ remove or alter a user's subtitle files.
 """
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
+
+from app.core.app_paths import get_ffmpeg_executable
 
 
 class SubtitleProcessingError(ValueError):
@@ -17,7 +18,7 @@ class SubtitleProcessor:
     SUPPORTED_EXTENSIONS = {".srt", ".vtt"}
 
     def __init__(self, ffmpeg_path: str | None = None) -> None:
-        self.ffmpeg_path = ffmpeg_path or shutil.which("ffmpeg")
+        self.ffmpeg_path = ffmpeg_path or get_ffmpeg_executable("ffmpeg")
         if not self.ffmpeg_path:
             raise FileNotFoundError(
                 "FFmpeg was not found. Configure its executable path or add it to PATH."
