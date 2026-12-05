@@ -210,22 +210,96 @@ class PersistentUploadQueue:
         return self.get_queue()
 
     def retry_failed_job(self, job_id):
+        """
+        Safely requeue a failed/interrupted job only when a durable
+        resumable session or a completed YouTube result exists.
+
+        Jobs without either record remain blocked because starting a new
+        upload could create a duplicate after an ambiguous network failure.
+        """
         with self.lock:
             if self.processing:
                 raise RuntimeError(
                     "Cannot retry while queue is running."
                 )
 
-        job = self.database.get_queue_job(job_id)
+        from datetime import datetime, timezone
+        import json
 
-        if job is None:
-            raise ValueError("Queue job not found.")
+        now = datetime.now(timezone.utc).isoformat()
 
-        raise RuntimeError(
-            "Automatic retry is temporarily disabled. "
-            "The previous YouTube upload must be reconciled first "
-            "to prevent duplicate uploads."
-        )
+        with self.database.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            record = db.execute("""
+                SELECT *
+                FROM queue_jobs
+                WHERE id = ?
+            """, (job_id,)).fetchone()
+
+            if record is None:
+                raise ValueError("Queue job not found.")
+
+            job = dict(record)
+
+            if job["status"] not in ("failed", "interrupted"):
+                raise ValueError(
+                    "Only failed or interrupted jobs can be retried."
+                )
+
+            saved_result = None
+            if job.get("result"):
+                try:
+                    saved_result = json.loads(job["result"])
+                except (TypeError, json.JSONDecodeError):
+                    saved_result = None
+
+            has_completed_result = (
+                isinstance(saved_result, dict)
+                and bool(
+                    saved_result.get("id")
+                    or saved_result.get("video_id")
+                )
+            )
+            has_resumable_session = bool(
+                job.get("resumable_session_uri")
+            )
+
+            if not (has_completed_result or has_resumable_session):
+                raise RuntimeError(
+                    "This job cannot be retried safely because it has "
+                    "neither a saved resumable session nor a completed "
+                    "YouTube result. Reconcile the upload manually first "
+                    "to prevent duplicate uploads."
+                )
+
+            cursor = db.execute("""
+                UPDATE queue_jobs
+                SET status = 'queued',
+                    error = NULL,
+                    owner_id = NULL,
+                    lease_expires_at = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                AND status IN ('failed', 'interrupted')
+            """, (now, job_id))
+
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    "Could not safely requeue the job because its "
+                    "status changed during recovery."
+                )
+
+            db.execute("""
+                UPDATE upload_history
+                SET status = 'queued',
+                    error = NULL,
+                    updated_at = ?
+                WHERE queue_job_id = ?
+                AND status IN ('failed', 'interrupted')
+            """, (now, job_id))
+
+        return self.database.get_queue_job(job_id)
 
     def recover_expired_jobs(self):
         return self.database.recover_expired_queue_jobs()
