@@ -61,6 +61,7 @@ from app.core.app_paths import get_data_directory, get_oauth_token_path
 from app.core.youtube_channel_manager import YouTubeChannelManager
 from app.core.s3_storage import S3CompatibleStorageClient, S3StorageConfig
 from app.ui.monetization_review_dialog import MonetizationReviewDialog
+from app.ui.media_intake_page import MediaIntakePage
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -563,6 +564,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.history_button = self.create_nav_button("History", 3)
         self.settings_button = self.create_nav_button("Settings", 4)
         self.channel_workspaces_button = self.create_nav_button("Channel Workspaces", 5)
+        self.media_intake_button = self.create_nav_button("Media Intake", 6)
 
         sidebar_layout.addWidget(self.dashboard_button)
         sidebar_layout.addWidget(self.upload_button)
@@ -570,6 +572,7 @@ class YouTubeManagerWindow(QMainWindow):
         sidebar_layout.addWidget(self.history_button)
         sidebar_layout.addWidget(self.settings_button)
         sidebar_layout.addWidget(self.channel_workspaces_button)
+        sidebar_layout.addWidget(self.media_intake_button)
         sidebar_layout.addStretch()
 
         version_label = QLabel("Version 0.1")
@@ -583,6 +586,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.pages.addWidget(self.create_history_page())
         self.pages.addWidget(self.create_settings_page())
         self.pages.addWidget(self.create_channel_workspaces_page())
+        self.pages.addWidget(MediaIntakePage(self.database.db_path))
 
         main_layout.addWidget(sidebar)
         main_layout.addWidget(self.pages)
