@@ -300,6 +300,13 @@ class ResumableYouTubeUploader:
                 f"Invalid upload Range header: {range_header}"
             )
 
+    @staticmethod
+    def _check_cancelled(cancel_event):
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError(
+                "Upload cancelled by user; resumable session preserved."
+            )
+
     def upload(
         self,
         job_id,
@@ -310,12 +317,14 @@ class ResumableYouTubeUploader:
         privacy="private",
         tags=None,
         progress_callback=None,
-        owner_id=None
+        owner_id=None,
+        cancel_event=None
     ):
         if not owner_id:
             raise ValueError(
                 "A queue worker owner ID is required."
             )
+        self._check_cancelled(cancel_event)
 
         if not os.path.isfile(video_file):
             raise FileNotFoundError(video_file)
@@ -387,10 +396,12 @@ class ResumableYouTubeUploader:
                 owner_id
             )
 
+        self._check_cancelled(cancel_event)
         status = self._query_session_with_retries(
             session_uri,
             file_size
         )
+        self._check_cancelled(cancel_event)
 
         if status["complete"]:
             return self._save_completed_result(
@@ -425,6 +436,7 @@ class ResumableYouTubeUploader:
 
         with open(video_file, "rb") as video:
             while offset < file_size:
+                self._check_cancelled(cancel_event)
                 video.seek(offset)
 
                 chunk = video.read(
@@ -521,6 +533,7 @@ class ResumableYouTubeUploader:
                     ConnectionError,
                     OSError
                 ) as error:
+                    self._check_cancelled(cancel_event)
                     retry_count += 1
 
                     if retry_count > self.MAX_RETRIES:
@@ -541,12 +554,14 @@ class ResumableYouTubeUploader:
                     )
 
                     time.sleep(delay)
+                    self._check_cancelled(cancel_event)
 
                     status = self._query_session_with_retries(
                         session_uri,
                         file_size
                     )
 
+                    self._check_cancelled(cancel_event)
                     if status["complete"]:
                         return self._save_completed_result(
                             job_id,
