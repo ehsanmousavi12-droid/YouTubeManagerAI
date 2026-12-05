@@ -6,6 +6,7 @@ Windows desktop application for managing YouTube upload workflows, queue state, 
 
 - PySide6 desktop interface with dashboard, upload, history, and settings views.
 - SQLite-backed upload history and persistent queue with worker leases and resumable upload session recovery.
+- Multi-channel OAuth profiles with separate per-channel token files and channel selection on each queued upload.
 - Media preflight: reject sources below 480p, accept 480p–1440p, and calculate aspect-ratio-preserving downscales for larger sources.
 - Duplicate-upload checks against completed local upload history.
 - Channel profile registry, scheduling helpers, and a persistent scheduled-publication repository.
@@ -20,7 +21,8 @@ Windows desktop application for managing YouTube upload workflows, queue state, 
 - Windows 10 x64 or later.
 - Python 3.13 for development.
 - FFmpeg/FFprobe for media probing and processing features.
-- A Google OAuth desktop client and authorized YouTube account for live YouTube operations.
+- A Google OAuth desktop client (`client_secret.json`) and authorized YouTube account for live YouTube operations. Packaged first launch migrates the existing local client file when available; otherwise place it in `%LOCALAPPDATA%/YouTubeManagerAI/client_secret.json`.
+- Additional Google accounts must be allowed as OAuth test users while the Google Cloud consent screen is in Testing mode.
 
 Install dependencies:
 
