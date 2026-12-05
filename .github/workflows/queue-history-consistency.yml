@@ -1,9 +1,5 @@
 name: Application regression tests
 
-concurrency:
-  group: application-regression-${{ github.ref }}
-  cancel-in-progress: true
-
 on:
   push:
     branches:
@@ -32,7 +28,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-test.txt
 
-      - name: Install application dependencies
+      - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-test.txt
