@@ -7,6 +7,8 @@ YOUTUBE_MANAGER_DATA_DIR can explicitly override either location.
 from __future__ import annotations
 
 import os
+import shutil
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -37,8 +39,39 @@ def get_data_directory() -> Path:
 def get_database_path() -> Path:
     directory = get_data_directory() / "database"
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / "youtube_manager.db"
+    destination = directory / "youtube_manager.db"
+
+    # Preserve the existing development database on the first packaged launch.
+    legacy_database = (
+        LEGACY_DEVELOPMENT_DIR / "app" / "database" / "youtube_manager.db"
+    )
+    if (
+        getattr(sys, "frozen", False)
+        and not destination.exists()
+        and legacy_database.is_file()
+    ):
+        source_connection = sqlite3.connect(str(legacy_database), timeout=30)
+        target_connection = sqlite3.connect(str(destination), timeout=30)
+        try:
+            source_connection.backup(target_connection)
+        except Exception:
+            target_connection.close()
+            destination.unlink(missing_ok=True)
+            raise
+        finally:
+            source_connection.close()
+            target_connection.close()
+
+    return destination
 
 
 def get_oauth_token_path() -> Path:
-    return get_data_directory() / "oauth_token.json"
+    destination = get_data_directory() / "oauth_token.json"
+    legacy_token = LEGACY_DEVELOPMENT_DIR / "oauth_token.json"
+    if (
+        getattr(sys, "frozen", False)
+        and not destination.exists()
+        and legacy_token.is_file()
+    ):
+        shutil.copy2(legacy_token, destination)
+    return destination
