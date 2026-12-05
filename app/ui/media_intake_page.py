@@ -160,6 +160,9 @@ class MediaIntakePage(QWidget):
             )
             self.url_input.clear()
             self.refresh_items()
+            if item.status != "received" or not item.media_path:
+                source_url = item.source_reference.split("|", 1)[1]
+                self.start_download_item(item, source_url)
         except Exception as error:
             QMessageBox.warning(self, "Could not register URL", str(error))
 
@@ -230,6 +233,28 @@ class MediaIntakePage(QWidget):
         except Exception as error:
             QMessageBox.warning(self, "Could not send media to Upload", str(error))
 
+    def start_download_item(self, item, url: str):
+        if self.download_worker is not None:
+            self.status_label.setText(
+                "Another Instagram download is active. The registered item remains pending."
+            )
+            return
+        channel = self.channels.get_channel(item.profile_id)
+        if channel is None or not channel.profile.enabled:
+            raise ValueError("The destination channel is missing or disabled.")
+        incoming_dir = Path(channel.workspace.workspace_dir).expanduser() / "incoming"
+        self.download_button.setEnabled(False)
+        self.status_label.setText(
+            f"Acquiring Instagram intake #{item.intake_id} anonymously…"
+        )
+        self.download_worker = InstagramDownloadWorker(
+            self.service, item.intake_id, url, incoming_dir,
+        )
+        self.download_worker.succeeded.connect(self.handle_download_success)
+        self.download_worker.failed.connect(self.handle_download_failure)
+        self.download_worker.finished.connect(self.download_worker_finished)
+        self.download_worker.start()
+
     def download_selected(self):
         if self.download_worker is not None:
             QMessageBox.information(
@@ -266,21 +291,13 @@ class MediaIntakePage(QWidget):
                 record for record in self.service.list_items()
                 if record.intake_id == intake_id
             )
-            channel = self.channels.get_channel(item.profile_id)
-            if channel is None or not channel.profile.enabled:
-                raise ValueError("The destination channel is missing or disabled.")
-            incoming_dir = Path(channel.workspace.workspace_dir).expanduser() / "incoming"
-            self.download_button.setEnabled(False)
-            self.status_label.setText(
-                f"Downloading Instagram intake #{intake_id} anonymously…"
-            )
-            self.download_worker = InstagramDownloadWorker(
-                self.service, intake_id, url, incoming_dir,
-            )
-            self.download_worker.succeeded.connect(self.handle_download_success)
-            self.download_worker.failed.connect(self.handle_download_failure)
-            self.download_worker.finished.connect(self.download_worker_finished)
-            self.download_worker.start()
+            if item.status == "received" and item.media_path:
+                self.status_label.setText(
+                    f"Intake #{intake_id} already has received media. "
+                    "Use Send Selected to Upload instead."
+                )
+                return
+            self.start_download_item(item, url)
         except Exception as error:
             QMessageBox.warning(self, "Could not start download", str(error))
 
