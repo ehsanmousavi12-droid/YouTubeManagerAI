@@ -17,7 +17,9 @@ class UploadService:
         database=None,
         resumable_uploader=None,
         preflight=None,
-        media_processor=None
+        media_processor=None,
+        rules_engine=None,
+        channel_registry=None,
     ):
         # Defer the Google API import until a YouTube account operation is
         # actually required. Queueing for a registered channel does not need it.
@@ -28,6 +30,8 @@ class UploadService:
         self.default_resumable_uploader = resumable_uploader
         self.preflight = preflight
         self.media_processor = media_processor
+        self.rules_engine = rules_engine
+        self.channel_registry = channel_registry
 
     def _get_default_uploader(self):
         if self.default_uploader is None:
@@ -107,6 +111,83 @@ class UploadService:
             channel_id=selected_channel_id,
             category_key=self._get_channel_category(selected_channel_id),
         )
+
+    def _get_rules_for_queue_job(self, queue_job):
+        """Resolve persisted channel rules, with category defaults for legacy channels."""
+        from app.core.rules_engine import RulesEngine
+
+        if self.rules_engine is None:
+            self.rules_engine = RulesEngine()
+        channel_id = queue_job.get("channel_id")
+        if channel_id:
+            if self.channel_registry is None:
+                from app.core.channel_registry import ChannelRegistry
+                self.channel_registry = ChannelRegistry(self.database.db_path)
+            managed_channel = self.channel_registry.get_by_youtube_channel_id(
+                channel_id
+            )
+            if managed_channel is not None:
+                return managed_channel.rules
+        category_key = queue_job.get("category_key") or "uncategorized"
+        return self.rules_engine.default_rules(category_key)
+
+    @staticmethod
+    def _has_sidecar_subtitles(video_file):
+        """Recognize common same-basename subtitle sidecars for a source video."""
+        source = Path(video_file).expanduser()
+        return any(
+            source.with_suffix(suffix).is_file()
+            for suffix in (".srt", ".vtt", ".ass", ".ssa")
+        )
+
+    def _enforce_channel_rules(self, queue_job, preflight_report, source_file):
+        """Apply the selected channel's rules at the upload execution boundary."""
+        from app.core.rules_engine import RulesEngine
+
+        rules = self._get_rules_for_queue_job(queue_job)
+        media_info = getattr(preflight_report, "media_info", None)
+        if media_info is not None:
+            width, height = media_info.width, media_info.height
+            content_format = (
+                "shorts" if media_info.is_shorts_candidate else "long_form"
+            )
+        else:
+            resolution = getattr(preflight_report, "resolution", None)
+            width = getattr(resolution, "source_width", None)
+            height = getattr(resolution, "source_height", None)
+            if not width or not height:
+                raise ValueError(
+                    "Channel rules cannot be evaluated because media dimensions "
+                    "were not returned by preflight."
+                )
+            content_format = "long_form"
+
+        engine = self.rules_engine or RulesEngine()
+        evaluation = engine.evaluate_candidate(
+            rules,
+            width=int(width),
+            height=int(height),
+            duplicate_found=bool(
+                getattr(preflight_report, "duplicate_matches", ())
+            ),
+            monetization_review_status=queue_job.get(
+                "monetization_review_status", "pending"
+            ),
+            subtitles_present=self._has_sidecar_subtitles(source_file),
+            content_format=content_format,
+        )
+        if not evaluation.accepted:
+            details = "; ".join(evaluation.errors)
+            raise ValueError(
+                f"Channel rules rejected this video for category "
+                f"'{rules.category_key}': {details}"
+            )
+        logger.info(
+            "Channel rules accepted queue job %s for category %s",
+            queue_job.get("id"),
+            rules.category_key,
+        )
+        return evaluation
 
     def _run_upload_preflight(self, video_file):
         """Validate media and compare it with previously completed uploads."""
@@ -407,6 +488,9 @@ class UploadService:
             if not Path(source_candidate).expanduser().is_file():
                 source_candidate = video_file
             preflight_report = self._run_upload_preflight(source_candidate)
+            self._enforce_channel_rules(
+                queue_job, preflight_report, source_candidate
+            )
             video_file = self._prepare_media_for_upload(
                 source_candidate, preflight_report, job_id, owner_id
             )
