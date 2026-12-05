@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QDialogButtonBox,
     QInputDialog,
+    QScrollArea,
 )
 
 from app.database.database import Database
@@ -1228,7 +1229,12 @@ class YouTubeManagerWindow(QMainWindow):
 
     def create_settings_page(self):
         page = QWidget()
-        layout = QVBoxLayout(page)
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_content = QWidget()
+        layout = QVBoxLayout(scroll_content)
         layout.setContentsMargins(30, 25, 30, 25)
         layout.setSpacing(18)
 
@@ -1421,6 +1427,8 @@ class YouTubeManagerWindow(QMainWindow):
 
         layout.addWidget(github_card)
         layout.addStretch()
+        scroll_area.setWidget(scroll_content)
+        page_layout.addWidget(scroll_area)
         return page
 
     def refresh_channel_profiles(self):
