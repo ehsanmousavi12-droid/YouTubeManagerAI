@@ -14,11 +14,39 @@ class UploadService:
         self,
         uploader=None,
         database=None,
-        resumable_uploader=None
+        resumable_uploader=None,
+        preflight=None
     ):
         self.uploader = uploader or YouTubeUploader()
         self.database = database or Database()
         self.resumable_uploader = resumable_uploader
+        self.preflight = preflight
+
+    def _run_upload_preflight(self, video_file):
+        """Validate media and compare it with previously completed uploads."""
+        if self.preflight is None:
+            from app.core.upload_preflight import UploadPreflight
+            self.preflight = UploadPreflight()
+
+        records = self.database.get_all_uploads(limit=1000)
+        completed_records = [
+            record for record in records
+            if record.get("status") == "completed"
+        ]
+        report = self.preflight.evaluate(
+            video_file,
+            upload_records=completed_records,
+            reject_duplicates=True,
+        )
+        if not report.accepted:
+            details = "; ".join(report.errors) or "Preflight validation failed."
+            raise ValueError(f"Upload preflight rejected this video: {details}")
+        logger.info(
+            "Upload preflight accepted '%s': %s",
+            video_file,
+            report.resolution.message if report.resolution else "resolution accepted",
+        )
+        return report
 
     def _get_resumable_uploader(self):
         if self.resumable_uploader is None:
@@ -187,6 +215,8 @@ class UploadService:
                 progress=0,
                 clear_error=True
             )
+
+            self._run_upload_preflight(video_file)
 
             def report_progress(percentage):
                 self.database.update_upload(
