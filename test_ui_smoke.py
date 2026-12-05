@@ -26,6 +26,15 @@ def main():
 
         auth_worker = YouTubeConnectionWorker()
         auth_dialog = GoogleAuthorizationDialog(auth_worker, window)
+        assert auth_dialog.size().width() == 460
+        assert auth_dialog.size().height() == 270
+        assert auth_dialog.status_label.text() == (
+            "Waiting for Google sign-in"
+        )
+        assert "default browser" in auth_dialog.message_label.text()
+        assert auth_dialog.progress_bar.minimum() == 0
+        assert auth_dialog.progress_bar.maximum() == 0
+        assert auth_dialog.cancel_button.text() == "Cancel"
         auth_dialog.show()
         auth_dialog.close()
         assert auth_worker.cancel_event.is_set()
