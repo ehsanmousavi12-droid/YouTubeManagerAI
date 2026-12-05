@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from app.core.monetization_risk_checker import MonetizationRiskChecker
 from app.core.persistent_upload_queue import PersistentUploadQueue
 from app.database.database import Database
 
@@ -26,15 +27,42 @@ class MonetizationApprovalGateTests(unittest.TestCase):
         )["job_id"]
 
     def save_review(self, job_id, risk_level, review_status):
+        inputs = {
+            "footage_source": {
+                "low": "original",
+                "medium": "original",
+                "high": "third_party",
+                "unknown": "unknown",
+            }[risk_level],
+            "has_transformative_commentary": False,
+            "music_rights_confirmed": risk_level != "medium",
+            "reused_content": False,
+            "synthetic_media_disclosure_needed": False,
+            "known_policy_sensitive_topic": False,
+        }
+        report = MonetizationRiskChecker().evaluate(
+            title="Monetization gate test",
+            description="",
+            **inputs,
+        )
+        report_data = {
+            "overall_level": report.overall_level.value,
+            "findings": [
+                {
+                    "key": item.key,
+                    "level": item.level.value,
+                    "message": item.message,
+                    "recommendation": item.recommendation,
+                }
+                for item in report.findings
+            ],
+            "disclaimer": report.disclaimer,
+        }
         return self.database.save_monetization_review(
             job_id=job_id,
             risk_level=risk_level,
-            report={
-                "overall_level": risk_level,
-                "findings": [],
-                "disclaimer": "Heuristic only.",
-            },
-            inputs={"footage_source": "test"},
+            report=report_data,
+            inputs=inputs,
             review_status=review_status,
             notes="Reviewed in test.",
         )
