@@ -96,7 +96,72 @@ def test_database_backup_never_overwrites_a_racing_destination():
             assert competing_file.read() == b"existing backup must survive"
 
 
+
+def test_restore_validates_backup_and_creates_safety_copy():
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        live_path = os.path.join(temporary_directory, "live.db")
+        source_path = os.path.join(temporary_directory, "source-backup.sqlite3")
+
+        live_database = Database(db_path=live_path)
+        old_job_id = live_database.create_queue_job(
+            video_file="old.mp4",
+            title="Existing live record"
+        )
+
+        source_database = Database(db_path=source_path)
+        new_job_id = source_database.create_queue_job(
+            video_file="new.mp4",
+            title="Restored record"
+        )
+
+        safety_backup = live_database.restore_database(source_path)
+
+        assert os.path.isfile(safety_backup)
+        safety_database = Database(db_path=safety_backup)
+        assert safety_database.get_queue_job(old_job_id)["title"] == (
+            "Existing live record"
+        )
+
+        restored_job = live_database.get_queue_job(new_job_id)
+        assert restored_job is not None
+        assert restored_job["title"] == "Restored record"
+        assert live_database.get_queue_job(old_job_id) is None
+
+        # The selected source backup is never changed or deleted.
+        assert os.path.isfile(source_path)
+        source_copy = Database(db_path=source_path)
+        assert source_copy.get_queue_job(new_job_id)["title"] == (
+            "Restored record"
+        )
+
+
+def test_restore_rejects_invalid_database_without_changing_live_data():
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        live_path = os.path.join(temporary_directory, "live.db")
+        invalid_path = os.path.join(temporary_directory, "not-a-backup.sqlite3")
+
+        database = Database(db_path=live_path)
+        job_id = database.create_queue_job(
+            video_file="keep.mp4",
+            title="Must remain"
+        )
+
+        with open(invalid_path, "wb") as invalid_file:
+            invalid_file.write(b"not a sqlite database")
+
+        try:
+            database.restore_database(invalid_path)
+        except Exception:
+            pass
+        else:
+            raise AssertionError("Invalid database was accepted for restore.")
+
+        assert database.get_queue_job(job_id)["title"] == "Must remain"
+
+
 if __name__ == "__main__":
     test_database_backup_is_consistent_and_non_destructive()
     test_database_backup_never_overwrites_a_racing_destination()
-    print("PASS: SQLite backup is consistent, non-destructive, and race-safe.")
+    test_restore_validates_backup_and_creates_safety_copy()
+    test_restore_rejects_invalid_database_without_changing_live_data()
+    print("PASS: SQLite backup and restore are validated, safe, and non-destructive.")
