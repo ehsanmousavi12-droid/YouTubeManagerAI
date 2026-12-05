@@ -1,6 +1,11 @@
 """Workflow tests proving channel rules are enforced at upload and schedule dispatch."""
 import tempfile
 import unittest
+
+try:
+    import PySide6  # noqa: F401
+except ImportError:
+    PySide6 = None
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -112,6 +117,7 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
         self.service.preflight.evaluate.return_value = SimpleNamespace(
             accepted=True,
             errors=(),
+            resolution=None,
         )
         self.service._run_upload_preflight(str(self.source), queue_job=self.job)
         self.assertFalse(
@@ -145,6 +151,7 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
         )
 
 
+@unittest.skipIf(PySide6 is None, "PySide6 is required for the desktop dispatch test")
 class ChannelScheduleDispatchWorkflowTests(unittest.TestCase):
     def test_disabled_channel_schedule_is_skipped_without_dispatch_or_transition(self):
         from app.ui.main_window import QueueProcessingWorker
