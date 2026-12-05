@@ -208,8 +208,8 @@ class GoogleAuthorizationDialog(QDialog):
         layout.addWidget(self.status_label)
 
         self.message_label = QLabel(
-            "YouTube Manager AI will open Google's secure sign-in page "
-            "in your default browser. Sign in and approve the requested "
+            "A compact Google Chrome window will open with Google's "
+            "secure sign-in page. Sign in and approve the requested "
             "YouTube permissions, then return to this window."
         )
         self.message_label.setObjectName("AuthMessage")
