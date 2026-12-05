@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QComboBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QComboBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
 )
 
 from app.core.channel_registry import ChannelRegistry
@@ -86,7 +86,7 @@ class MediaIntakePage(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(
-            QTableWidget.EditTrigger.NoEditTriggers
+            QHeaderView.ResizeMode.ResizeToContents
         )
         layout.addWidget(self.table, 1)
 
