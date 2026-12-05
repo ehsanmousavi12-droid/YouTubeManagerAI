@@ -132,13 +132,20 @@ class UploadService:
         return self.rules_engine.default_rules(category_key)
 
     @staticmethod
-    def _has_sidecar_subtitles(video_file):
-        """Recognize common same-basename subtitle sidecars for a source video."""
+    def _get_sidecar_subtitle(video_file):
+        """Return a validated same-basename SRT/VTT subtitle file, if present."""
         source = Path(video_file).expanduser()
-        return any(
-            source.with_suffix(suffix).is_file()
-            for suffix in (".srt", ".vtt", ".ass", ".ssa")
-        )
+        from app.core.subtitle_processing import SubtitleProcessor
+
+        for suffix in (".srt", ".vtt"):
+            candidate = source.with_suffix(suffix)
+            if candidate.is_file():
+                return SubtitleProcessor.validate_sidecar(candidate)
+        return None
+
+    @classmethod
+    def _has_sidecar_subtitles(cls, video_file):
+        return cls._get_sidecar_subtitle(video_file) is not None
 
     def _enforce_channel_rules(self, queue_job, preflight_report, source_file):
         """Apply the selected channel's rules at the upload execution boundary."""
@@ -220,15 +227,38 @@ class UploadService:
         )
         return report
 
-    def _prepare_media_for_upload(self, video_file, report, job_id, owner_id):
+    def _prepare_media_for_upload(
+        self,
+        video_file,
+        report,
+        job_id,
+        owner_id,
+        subtitle_file=None,
+    ):
         resolution = getattr(report, "resolution", None)
-        if not resolution or not resolution.requires_downscale:
+        requires_downscale = bool(
+            resolution and resolution.requires_downscale
+        )
+        if not requires_downscale and subtitle_file is None:
             return video_file
 
         source = Path(video_file).expanduser().resolve()
         source_stat = source.stat()
+        signature_parts = [
+            str(source),
+            str(source_stat.st_size),
+            str(source_stat.st_mtime_ns),
+        ]
+        if subtitle_file is not None:
+            subtitle = Path(subtitle_file).expanduser().resolve()
+            subtitle_stat = subtitle.stat()
+            signature_parts.extend([
+                str(subtitle),
+                str(subtitle_stat.st_size),
+                str(subtitle_stat.st_mtime_ns),
+            ])
         signature = hashlib.sha256(
-            f"{source}|{source_stat.st_size}|{source_stat.st_mtime_ns}".encode("utf-8")
+            "|".join(signature_parts).encode("utf-8")
         ).hexdigest()
         output_directory = source.parent / ".youtube_manager_ai" / "processed"
         try:
@@ -237,17 +267,25 @@ class UploadService:
             from app.core.app_paths import get_data_directory
             output_directory = get_data_directory() / "processed"
             output_directory.mkdir(parents=True, exist_ok=True)
-        output_path = output_directory / f"{signature}_1440p.mp4"
+        output_path = output_directory / f"{signature}_normalized.mp4"
 
         if self.media_processor is None:
             from app.core.ffmpeg_processing import FFmpegProcessor
             self.media_processor = FFmpegProcessor()
 
-        self.media_processor.process(
-            source,
-            output_path,
-            overwrite=output_path.exists(),
-        )
+        if subtitle_file is not None:
+            self.media_processor.process(
+                source,
+                output_path,
+                overwrite=output_path.exists(),
+                subtitle_path=subtitle_file,
+            )
+        else:
+            self.media_processor.process(
+                source,
+                output_path,
+                overwrite=output_path.exists(),
+            )
         self.database.update_queue_job_media_path(
             job_id,
             owner_id,
@@ -498,8 +536,13 @@ class UploadService:
             self._enforce_channel_rules(
                 queue_job, preflight_report, source_candidate
             )
+            subtitle_file = self._get_sidecar_subtitle(source_candidate)
             video_file = self._prepare_media_for_upload(
-                source_candidate, preflight_report, job_id, owner_id
+                source_candidate,
+                preflight_report,
+                job_id,
+                owner_id,
+                subtitle_file=subtitle_file,
             )
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError(
