@@ -76,6 +76,9 @@ def run_test():
             title="Network Recovery Test"
         )
 
+        owner_id = "network-recovery-test-owner"
+        assert database.claim_queue_job(job_id, owner_id)
+
         session_uri = (
             "https://upload.youtube.test/session/network"
         )
@@ -122,7 +125,8 @@ def run_test():
             result = uploader.upload(
                 job_id=job_id,
                 video_file=TEST_VIDEO,
-                title="Network Recovery Test"
+                title="Network Recovery Test",
+                owner_id=owner_id
             )
 
         assert result["id"] == "NETWORK_TEST_001"
