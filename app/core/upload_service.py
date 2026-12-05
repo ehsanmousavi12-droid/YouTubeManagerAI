@@ -291,6 +291,16 @@ class UploadService:
         if queue_job is None:
             raise ValueError("Queue job not found.")
 
+        review_status = queue_job.get("monetization_review_status", "pending")
+        if review_status not in {"cleared", "approved"}:
+            if review_status == "rejected":
+                raise PermissionError(
+                    "This video was rejected during monetization review."
+                )
+            raise PermissionError(
+                "Monetization review is required before this video can upload."
+            )
+
         selected_channel_id = queue_job.get("channel_id")
         self.uploader = self.default_uploader
         self.resumable_uploader = self.default_resumable_uploader
