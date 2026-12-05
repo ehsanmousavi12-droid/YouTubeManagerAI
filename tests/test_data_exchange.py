@@ -121,6 +121,48 @@ class DataExchangeTests(unittest.TestCase):
         with self.assertRaisesRegex(DataExchangeError, "tags"):
             build_export_payload(uploads, jobs)
 
+    def test_upload_history_invalid_status_rejected(self):
+        with self.assertRaisesRegex(DataExchangeError, "status"):
+            validate_import_payload({
+                "format": DATA_FORMAT,
+                "schema_version": DATA_SCHEMA_VERSION,
+                "upload_history": [{"title": "sample", "status": "uploading"}],
+                "queue_jobs": [],
+            })
+
+    def test_upload_history_invalid_progress_rejected(self):
+        with self.assertRaisesRegex(DataExchangeError, "progress"):
+            validate_import_payload({
+                "format": DATA_FORMAT,
+                "schema_version": DATA_SCHEMA_VERSION,
+                "upload_history": [{"title": "sample", "progress": 101}],
+                "queue_jobs": [],
+            })
+
+    def test_queue_result_is_reduced_to_video_id(self):
+        payload = {
+            "format": DATA_FORMAT,
+            "schema_version": DATA_SCHEMA_VERSION,
+            "upload_history": [],
+            "queue_jobs": [{
+                "title": "sample",
+                "tags": [],
+                "result": {"video_id": "abc", "access_token": "must-not-import"},
+            }],
+        }
+        validated = validate_import_payload(payload)
+        self.assertEqual(validated["queue_jobs"][0]["result"], {"video_id": "abc"})
+
+    def test_non_string_tags_rejected(self):
+        payload = {
+            "format": DATA_FORMAT,
+            "schema_version": DATA_SCHEMA_VERSION,
+            "upload_history": [],
+            "queue_jobs": [{"title": "sample", "tags": [1, 2]}],
+        }
+        with self.assertRaisesRegex(DataExchangeError, "strings"):
+            validate_import_payload(payload)
+
 
 if __name__ == "__main__":
     unittest.main()
