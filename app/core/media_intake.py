@@ -116,6 +116,7 @@ class MediaIntakeService:
             raise ValueError("Intake category must match the selected channel workspace.")
         if category == "uncategorized":
             raise ValueError("Assign a channel category before routing intake media.")
+        scoped_reference = f"profile:{int(profile_id)}|{normalized}"
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("""
@@ -123,11 +124,12 @@ class MediaIntakeService:
                     source_kind, source_reference, profile_id, category_key,
                     status, created_at, updated_at
                 ) VALUES ('instagram', ?, ?, ?, 'pending_download', ?, ?)
-            """, (normalized, int(profile_id), category, now, now))
+            """, (scoped_reference, int(profile_id), category, now, now))
             row = db.execute("""
                 SELECT * FROM media_intake
                 WHERE source_kind='instagram' AND source_reference=?
-            """, (normalized,)).fetchone()
+                  AND profile_id=?
+            """, (scoped_reference, int(profile_id))).fetchone()
             return self._to_item(row)
 
     def intake_local_file(
@@ -152,12 +154,13 @@ class MediaIntakeService:
         intake_dir.mkdir(parents=True, exist_ok=True)
         digest = self._sha256_file(source)
         reference = str(source_reference or f"sha256:{digest}").strip()
+        scoped_reference = f"profile:{int(profile_id)}|{reference}"
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             existing = db.execute("""
                 SELECT * FROM media_intake
-                WHERE source_kind='local' AND source_reference=?
-            """, (reference,)).fetchone()
+                WHERE source_kind='local' AND source_reference=? AND profile_id=?
+            """, (scoped_reference, int(profile_id))).fetchone()
             if existing is not None:
                 if existing["sha256"] == digest:
                     return self._to_item(existing)
@@ -171,10 +174,10 @@ class MediaIntakeService:
                     source_kind, source_reference, profile_id, category_key,
                     status, media_path, sha256, created_at, updated_at
                 ) VALUES ('local', ?, ?, ?, 'received', ?, ?, ?, ?)
-            """, (reference, int(profile_id), category, str(destination), digest, now, now))
+            """, (scoped_reference, int(profile_id), category, str(destination), digest, now, now))
             row = db.execute("""
-                SELECT * FROM media_intake WHERE source_kind='local' AND source_reference=?
-            """, (reference,)).fetchone()
+                SELECT * FROM media_intake WHERE source_kind='local' AND source_reference=? AND profile_id=?
+            """, (scoped_reference, int(profile_id))).fetchone()
             return self._to_item(row)
 
     def mark_downloaded(
