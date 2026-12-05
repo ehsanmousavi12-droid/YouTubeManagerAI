@@ -1,6 +1,7 @@
 
 import sys
 import os
+import json
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtWidgets import (
@@ -30,6 +31,7 @@ from app.core.youtube_uploader import YouTubeUploader
 from app.core.upload_service import UploadService
 from app.core.backup_manager import SQLiteBackupManager
 from app.core.data_exchange import build_export_payload, export_to_json
+from app.core.main_data_importer import MainDataImporter
 
 
 class UploadWorker(QThread):
@@ -868,6 +870,11 @@ class YouTubeManagerWindow(QMainWindow):
         export_button.clicked.connect(self.export_main_data)
         data_layout.addWidget(export_button)
 
+        import_button = QPushButton("Import Main Data from JSON")
+        import_button.setObjectName("PrimaryButton")
+        import_button.clicked.connect(self.import_main_data)
+        data_layout.addWidget(import_button)
+
         layout.addWidget(data_card)
         layout.addStretch()
         return page
@@ -922,6 +929,51 @@ class YouTubeManagerWindow(QMainWindow):
                 self,
                 "Export failed",
                 f"Could not export main data:\n{error}",
+            )
+
+    def import_main_data(self):
+        source_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import YouTube Manager AI Main Data",
+            "",
+            "JSON files (*.json)",
+        )
+        if not source_path:
+            return
+
+        confirmation = QMessageBox.question(
+            self,
+            "Confirm data import",
+            "This will merge imported queue and upload-history records into "
+            "the local database. Existing records are preserved and matching "
+            "records are skipped. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            with open(source_path, "r", encoding="utf-8") as import_file:
+                payload = json.load(import_file)
+            importer = MainDataImporter(self.database.db_path)
+            result = importer.import_payload(payload)
+            QMessageBox.information(
+                self,
+                "Import completed",
+                "Main data merged successfully.\n"
+                f"Queue jobs added: {result['queue_jobs_inserted']}\n"
+                f"Queue jobs skipped: {result['queue_jobs_skipped']}\n"
+                f"Upload records added: {result['upload_history_inserted']}\n"
+                f"Upload records skipped: {result['upload_history_skipped']}",
+            )
+            self.refresh_dashboard()
+            self.refresh_history()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Import failed",
+                f"Could not import main data:\n{error}",
             )
 
     def refresh_token_status(self):
