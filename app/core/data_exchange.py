@@ -190,9 +190,44 @@ def validate_import_payload(payload: Any) -> dict[str, Any]:
         if result is not None and not isinstance(result, dict):
             raise DataExchangeError("Queue job result must be an object.")
         video_id = (result or {}).get("id") or (result or {}).get("video_id")
+
+        risk_level = record.get("monetization_risk_level", "unknown")
+        if risk_level not in {"low", "medium", "high", "unknown"}:
+            raise DataExchangeError("Queue job contains an invalid monetization risk level.")
+
+        review_status = record.get("monetization_review_status", "pending")
+        if review_status not in {"pending", "cleared", "approved", "rejected"}:
+            raise DataExchangeError("Queue job contains an invalid monetization review status.")
+
+        risk_report = record.get("monetization_risk_report", {})
+        if isinstance(risk_report, str):
+            try:
+                risk_report = json.loads(risk_report)
+            except json.JSONDecodeError as error:
+                raise DataExchangeError(
+                    "Monetization risk report contains invalid JSON."
+                ) from error
+        if not isinstance(risk_report, dict):
+            raise DataExchangeError("Monetization risk report must be an object.")
+
+        risk_inputs = record.get("monetization_inputs", {})
+        if isinstance(risk_inputs, str):
+            try:
+                risk_inputs = json.loads(risk_inputs)
+            except json.JSONDecodeError as error:
+                raise DataExchangeError(
+                    "Monetization review inputs contain invalid JSON."
+                ) from error
+        if not isinstance(risk_inputs, dict):
+            raise DataExchangeError("Monetization review inputs must be an object.")
+
         normalized = _select_fields(record, QUEUE_FIELDS)
         normalized["tags"] = tags
         normalized["result"] = {"video_id": video_id} if video_id else None
+        normalized["monetization_risk_level"] = risk_level
+        normalized["monetization_review_status"] = review_status
+        normalized["monetization_risk_report"] = risk_report
+        normalized["monetization_inputs"] = risk_inputs
         validated_jobs.append(normalized)
 
     return {
