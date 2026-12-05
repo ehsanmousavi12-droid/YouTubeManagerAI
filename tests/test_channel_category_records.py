@@ -47,6 +47,23 @@ class ChannelCategoryRecordTests(unittest.TestCase):
         self.assertEqual(job["channel_id"], "UC-history-channel")
         self.assertEqual(upload["channel_id"], "UC-history-channel")
 
+    def test_upload_service_uses_registered_channel_category(self):
+        from app.core.upload_service import UploadService
+
+        created = UploadService(database=self.database).enqueue(
+            video_file=str(self.video_file),
+            title="Queued history short",
+            channel_id="UC-history-channel",
+        )
+        self.assertEqual(
+            self.database.get_queue_job(created["job_id"])["category_key"],
+            "history",
+        )
+        self.assertEqual(
+            self.database.get_upload(created["upload_id"])["category_key"],
+            "history",
+        )
+
     def test_category_snapshot_does_not_change_when_workspace_changes(self):
         created = self.database.create_queue_job_with_history(
             video_file=str(self.video_file),
