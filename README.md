@@ -12,7 +12,7 @@ Windows desktop application for managing YouTube upload workflows, queue state, 
 - Duplicate-upload checks against completed local upload history.
 - Channel profile registry, scheduling helpers, and a persistent scheduled-publication repository.
 - Optional subtitle sidecar validation and MP4 soft-subtitle command generation.
-- Offline monetization-risk heuristics; these are warnings, not a YouTube policy or monetization guarantee.
+- Monetization Guardian review dialog with persistent risk assessments. Low/medium risk can be cleared after review; high/unknown risk requires explicit manual approval. Queue claiming, direct upload, and scheduled dispatch enforce the review decision.
 - Verified SQLite backup and restore-to-new-file tools, with explicit backup upload to S3-compatible Oracle, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2 endpoints.
 - JSON main-data export/import with secret-field redaction, transactional merge, and duplicate skipping.
 - Fail-closed cloud-AI consent gate. No cloud AI provider is invoked by this gate.
@@ -84,7 +84,7 @@ Local JSON import/export and private-repository GitHub import/export are impleme
 - Cloud AI consent enforcement is a foundation only; no cloud AI feature currently consumes it.
 - Channel selection is available for individual uploads and queue records. Each channel's category and workspace path are configurable, but channel-specific media-library automation is still part of the development roadmap.
 - Full end-to-end testing against the user's Windows machine, installed FFmpeg build, Google OAuth environment, and actual YouTube channels is still required before release.
-- The monetization checker currently produces an informational offline heuristic only. The planned manual-approval gate for high or unknown risk is not yet enforced in the upload pipeline; do not treat a low-risk report as a guarantee of monetization eligibility.
+- Monetization risk scoring is an offline heuristic, not a copyright determination or YouTube monetization decision. Manual approval only records the user's acceptance of high/unknown risk; it does not guarantee monetization or establish usage rights.
 
 ## Security
 
