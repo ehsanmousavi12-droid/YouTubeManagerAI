@@ -4,7 +4,7 @@ import os
 import json
 import keyring
 
-from PySide6.QtCore import Qt, QTimer, QThread, Signal
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, QSettings
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
