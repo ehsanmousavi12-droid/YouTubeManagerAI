@@ -2,6 +2,7 @@
 import os
 import sys
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,9 +46,10 @@ class AppPathsTests(unittest.TestCase):
             local = root / "LocalAppData"
             legacy_db = legacy / "app" / "database" / "youtube_manager.db"
             legacy_db.parent.mkdir(parents=True)
-            with sqlite3.connect(legacy_db) as db:
+            with closing(sqlite3.connect(legacy_db)) as db:
                 db.execute("CREATE TABLE sample (value TEXT)")
                 db.execute("INSERT INTO sample(value) VALUES ('preserved')")
+                db.commit()
             legacy_token = legacy / "oauth_token.json"
             legacy_token.write_text('{"refresh_token":"test"}', encoding="utf-8")
 
@@ -65,7 +67,7 @@ class AppPathsTests(unittest.TestCase):
                 migrated_token.read_text(encoding="utf-8"),
                 '{"refresh_token":"test"}',
             )
-            with sqlite3.connect(migrated_db) as db:
+            with closing(sqlite3.connect(migrated_db)) as db:
                 value = db.execute("SELECT value FROM sample").fetchone()[0]
             self.assertEqual(value, "preserved")
 
