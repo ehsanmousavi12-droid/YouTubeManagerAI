@@ -904,3 +904,108 @@ class Database:
             if os.path.exists(temporary_path):
                 os.remove(temporary_path)
             raise
+
+    def restore_database(self, source_path):
+        """
+        Restore a SQLite backup after verifying it.
+
+        The current database is backed up first. The incoming database is
+        copied through SQLite's backup API into a temporary file, validated,
+        and atomically installed. This method never overwrites the selected
+        source backup.
+        """
+        if not source_path or not os.path.isfile(source_path):
+            raise FileNotFoundError(source_path or "Backup file not selected.")
+
+        source_path = os.path.abspath(source_path)
+        live_real_path = os.path.normcase(os.path.realpath(self.db_path))
+        source_real_path = os.path.normcase(os.path.realpath(source_path))
+
+        if source_real_path == live_real_path:
+            raise ValueError(
+                "Restore source cannot be the live database."
+            )
+
+        destination_directory = os.path.dirname(self.db_path)
+        descriptor, temporary_path = tempfile.mkstemp(
+            prefix=".youtube-manager-restore-",
+            suffix=".tmp",
+            dir=destination_directory
+        )
+        os.close(descriptor)
+
+        source_connection = None
+        restore_connection = None
+
+        try:
+            source_connection = sqlite3.connect(
+                source_path,
+                timeout=30
+            )
+            restore_connection = sqlite3.connect(
+                temporary_path,
+                timeout=30
+            )
+
+            source_connection.backup(restore_connection)
+
+            integrity = restore_connection.execute(
+                "PRAGMA integrity_check"
+            ).fetchone()
+
+            if not integrity or integrity[0] != "ok":
+                raise sqlite3.DatabaseError(
+                    "Selected restore file failed SQLite integrity verification."
+                )
+
+            tables = {
+                row[0]
+                for row in restore_connection.execute("""
+                    SELECT name
+                    FROM sqlite_master
+                    WHERE type = 'table'
+                """).fetchall()
+            }
+
+            required_tables = {"upload_history", "queue_jobs"}
+            if not required_tables.issubset(tables):
+                raise sqlite3.DatabaseError(
+                    "Selected file is not a YouTube Manager AI database backup."
+                )
+
+            restore_connection.commit()
+            restore_connection.close()
+            restore_connection = None
+            source_connection.close()
+            source_connection = None
+
+            # Keep a verified copy of the current live database before
+            # changing it. If this fails, the restore is aborted.
+            safety_backup_path = self.backup_database()
+
+            with self.connect() as live_connection:
+                checkpoint = live_connection.execute(
+                    "PRAGMA wal_checkpoint(TRUNCATE)"
+                ).fetchone()
+
+                if checkpoint and checkpoint[0] != 0:
+                    raise sqlite3.OperationalError(
+                        "Could not checkpoint the live database before restore."
+                    )
+
+            for suffix in ("-wal", "-shm"):
+                sidecar = self.db_path + suffix
+                if os.path.exists(sidecar):
+                    os.remove(sidecar)
+
+            os.replace(temporary_path, self.db_path)
+            return safety_backup_path
+
+        except Exception:
+            if restore_connection is not None:
+                restore_connection.close()
+            if source_connection is not None:
+                source_connection.close()
+            if os.path.exists(temporary_path):
+                os.remove(temporary_path)
+            raise
