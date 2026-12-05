@@ -1,50 +1,44 @@
-
+import os
 import sqlite3
+import tempfile
 
 from app.database.database import Database
 
 
-print("1. Initializing database...")
-db = Database()
-print("PASS: Database initialized")
+def main():
+    with tempfile.TemporaryDirectory() as temp_dir:
+        database_path = os.path.join(temp_dir, "database_test.db")
+        database = Database(db_path=database_path)
 
-print("\n2. Creating upload record...")
-upload_id = db.create_upload(
-    title="YouTube Manager AI Test",
-    file_path=r"G:\YouTubeManagerAI\temporary\ffmpeg_test.mp4",
-    channel_id="UCXv_ot3E8PGP7-BOpqDJwSA",
-    description="Database integration test",
-    privacy="private"
-)
-print("PASS: Record created. ID:", upload_id)
+        upload_id = database.create_upload(
+            title="YouTube Manager AI Database Test",
+            file_path=os.path.join(temp_dir, "fixture.mp4"),
+            channel_id="TEST_CHANNEL_ID",
+            description="Isolated database regression test",
+            privacy="private"
+        )
 
-print("\n3. Updating upload record...")
-db.update_upload(
-    upload_id,
-    status="uploading",
-    progress=45
-)
-print("PASS: Record updated")
+        database.update_upload(
+            upload_id,
+            status="uploading",
+            progress=45
+        )
 
-print("\n4. Retrieving upload record...")
-record = db.get_upload(upload_id)
+        record = database.get_upload(upload_id)
+        assert record is not None
+        assert record["title"] == "YouTube Manager AI Database Test"
+        assert record["status"] == "uploading"
+        assert record["progress"] == 45
 
-print("Title:", record["title"])
-print("Status:", record["status"])
-print("Progress:", record["progress"])
+        with sqlite3.connect(database_path) as connection:
+            integrity = connection.execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0]
 
-print("\n5. Checking database integrity...")
-connection = sqlite3.connect(db.db_path)
+        assert integrity == "ok"
 
-integrity = connection.execute(
-    "PRAGMA integrity_check"
-).fetchone()[0]
+    print("ALL ISOLATED DATABASE TESTS PASSED")
 
-connection.close()
 
-print("Integrity:", integrity)
-
-if record["status"] == "uploading" and integrity == "ok":
-    print("\nALL DATABASE TESTS PASSED")
-else:
-    print("\nTEST FAILED")
+if __name__ == "__main__":
+    main()
