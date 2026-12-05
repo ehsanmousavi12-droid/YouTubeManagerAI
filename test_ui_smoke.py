@@ -20,7 +20,7 @@ def main():
 
     with patch(
         "app.core.youtube_uploader.find_chrome_executable",
-        return_value=r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        return_value=r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     ), patch("app.core.youtube_uploader.subprocess.Popen") as chrome_launch:
         authorization_url = "https://accounts.google.com/o/oauth2/auth?client_id=test"
         open_google_authorization_browser(authorization_url)
