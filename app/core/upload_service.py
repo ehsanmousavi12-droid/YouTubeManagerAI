@@ -489,9 +489,16 @@ class UploadService:
                     job_id
                 )
 
-            logger.exception(
-                "Upload failed for queue job %s",
-                job_id
-            )
+            if isinstance(error, InterruptedError):
+                logger.info(
+                    "Upload cancelled for queue job %s: %s",
+                    job_id,
+                    error,
+                )
+            else:
+                logger.exception(
+                    "Upload failed for queue job %s",
+                    job_id,
+                )
 
             raise
