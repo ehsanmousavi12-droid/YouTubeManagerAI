@@ -1113,6 +1113,9 @@ class YouTubeManagerWindow(QMainWindow):
                     tzinfo=zone,
                 )
 
+            if planned_time <= datetime.now(zone):
+                raise ValueError("Publication time must be in the future.")
+
             repository = ScheduledPublicationRepository(self.database.db_path)
             repository.schedule(
                 int(job_id_item.text()),
