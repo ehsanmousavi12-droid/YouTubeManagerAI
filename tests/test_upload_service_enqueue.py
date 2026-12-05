@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from app.core.upload_service import UploadService
+from app.core.channel_profiles import ChannelProfileRegistry
 
 
 class FakeUploader:
@@ -26,6 +27,7 @@ class UploadServiceEnqueueTests(unittest.TestCase):
         self.video = Path(self.tempdir.name) / "clip.mp4"
         self.video.write_bytes(b"test-video")
         self.database = FakeDatabase()
+        self.database.db_path = self.root / "app.sqlite3"
         self.service = UploadService(
             uploader=FakeUploader(),
             database=self.database,
@@ -47,6 +49,37 @@ class UploadServiceEnqueueTests(unittest.TestCase):
         self.assertEqual(self.database.created["title"], "Test title")
         self.assertEqual(self.database.created["channel_id"], "channel-123")
         self.assertEqual(self.database.created["tags"], ["test"])
+
+
+    def test_enqueue_uses_selected_registered_channel_without_default_account_lookup(self):
+        registry = ChannelProfileRegistry(self.database.db_path)
+        registry.register(
+            "Channel Two",
+            "UC-channel-two",
+            self.root / "channel-two.json",
+        )
+        result = self.service.enqueue(
+            video_file=str(self.video),
+            title="Channel two upload",
+            channel_id="UC-channel-two",
+        )
+        self.assertEqual(result["job_id"], 41)
+        self.assertEqual(self.database.created["channel_id"], "UC-channel-two")
+
+    def test_enqueue_rejects_disabled_channel_profile(self):
+        registry = ChannelProfileRegistry(self.database.db_path)
+        profile = registry.register(
+            "Disabled Channel",
+            "UC-disabled",
+            self.root / "disabled.json",
+        )
+        registry.set_enabled(profile.profile_id, False)
+        with self.assertRaisesRegex(ValueError, "not connected or enabled"):
+            self.service.enqueue(
+                video_file=str(self.video),
+                title="Disabled channel upload",
+                channel_id="UC-disabled",
+            )
 
     def test_missing_video_rejected(self):
         with self.assertRaises(FileNotFoundError):
