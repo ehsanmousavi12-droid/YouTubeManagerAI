@@ -5,11 +5,11 @@ the configured 1440p bounds are downscaled with aspect ratio preserved.
 """
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 
 from app.core.media_validation import MediaValidator, ResolutionValidation
+from app.core.app_paths import get_ffmpeg_executable
 
 
 class MediaProcessingError(RuntimeError):
@@ -25,7 +25,7 @@ class FFmpegProcessor:
         validator: MediaValidator | None = None,
         timeout_seconds: int = 4 * 60 * 60,
     ) -> None:
-        configured = ffmpeg_path or shutil.which("ffmpeg")
+        configured = ffmpeg_path or get_ffmpeg_executable("ffmpeg")
         if not configured:
             raise FileNotFoundError(
                 "FFmpeg was not found. Configure its executable path or add "
