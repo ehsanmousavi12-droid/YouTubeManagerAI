@@ -1,5 +1,6 @@
 """Unit tests for persistent scheduled publication records."""
 import tempfile
+import sqlite3
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -72,6 +73,35 @@ class ScheduledPublicationRepositoryTests(unittest.TestCase):
         self.assertEqual(second["schedule_id"], first["schedule_id"])
         self.assertEqual(second["status"], "pending")
         self.assertEqual(second["timezone_name"], "Europe/Berlin")
+
+
+    def test_existing_schedule_schema_migrates_to_failed_status(self):
+        legacy_path = Path(self.tempdir.name) / "legacy.sqlite3"
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("""
+                CREATE TABLE scheduled_publications (
+                    schedule_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    queue_job_id INTEGER NOT NULL UNIQUE,
+                    publish_at_utc TEXT NOT NULL,
+                    timezone_name TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK(status IN ('pending', 'dispatched', 'cancelled')),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                INSERT INTO scheduled_publications (
+                    queue_job_id, publish_at_utc, timezone_name,
+                    status, created_at, updated_at
+                ) VALUES (9, '2026-12-06T09:00:00+00:00', 'UTC',
+                          'pending', 'created', 'updated')
+            """)
+        migrated = ScheduledPublicationRepository(legacy_path)
+        row = migrated.list_all()[0]
+        self.assertEqual(row["queue_job_id"], 9)
+        failed = migrated.set_status(row["schedule_id"], "failed")
+        self.assertEqual(failed["status"], "failed")
 
     def test_list_all_includes_failed_and_cancelled_schedules(self):
         first = self.repo.schedule(1, datetime.now(timezone.utc), "UTC")
