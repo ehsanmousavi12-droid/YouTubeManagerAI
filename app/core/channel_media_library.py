@@ -1,0 +1,438 @@
+"""Per-channel media libraries and durable cloud-sync queue.
+
+This module never contacts cloud storage by itself. A sync job is only queued
+when a media item is explicitly eligible and either automatic sync is enabled
+for that workspace or the user explicitly requests a one-off sync.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+_LIBRARY_KINDS = frozenset({"videos", "thumbnails", "subtitles", "project_files"})
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+@dataclass(frozen=True)
+class ChannelLibraryItem:
+    item_id: int
+    profile_id: int
+    media_kind: str
+    original_path: str
+    library_path: str
+    sha256: str
+    size_bytes: int
+    sync_eligible: bool
+    created_at: str
+
+
+@dataclass(frozen=True)
+class CloudSyncJob:
+    job_id: int
+    item_id: int
+    profile_id: int
+    provider_key: str
+    bucket: str
+    object_key: str
+    status: str
+    attempts: int
+    sha256: str
+    error: str | None
+    created_at: str
+    updated_at: str
+
+
+class ChannelMediaLibrary:
+    """SQLite-backed per-channel media library and persistent sync queue."""
+
+    def __init__(self, database_path: str | Path, library_root: str | Path):
+        self.database_path = Path(database_path).expanduser()
+        self.library_root = Path(library_root).expanduser()
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.library_root.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(str(self.database_path), timeout=30)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=30000")
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def _initialize(self):
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS channel_library_items (
+                    item_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    profile_id INTEGER NOT NULL,
+                    media_kind TEXT NOT NULL,
+                    original_path TEXT NOT NULL,
+                    library_path TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    sync_eligible INTEGER NOT NULL DEFAULT 0
+                        CHECK (sync_eligible IN (0, 1)),
+                    created_at TEXT NOT NULL,
+                    UNIQUE(profile_id, media_kind, sha256)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_channel_library_profile
+                ON channel_library_items(profile_id, created_at)
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS cloud_sync_jobs (
+                    job_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    item_id INTEGER NOT NULL,
+                    profile_id INTEGER NOT NULL,
+                    provider_key TEXT NOT NULL,
+                    bucket TEXT NOT NULL,
+                    object_key TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'queued'
+                        CHECK (status IN ('queued', 'uploading', 'synced', 'failed')),
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    sha256 TEXT NOT NULL,
+                    error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(item_id, provider_key, bucket),
+                    FOREIGN KEY(item_id) REFERENCES channel_library_items(item_id)
+                        ON DELETE CASCADE
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_cloud_sync_status
+                ON cloud_sync_jobs(status, updated_at)
+            """)
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _hash_file(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    @staticmethod
+    def _safe_component(value: str) -> str:
+        cleaned = _SAFE_NAME.sub("_", str(value or "").strip()).strip("._-")
+        return cleaned[:80] or "channel"
+
+    @staticmethod
+    def _to_item(row: sqlite3.Row) -> ChannelLibraryItem:
+        return ChannelLibraryItem(
+            item_id=int(row["item_id"]),
+            profile_id=int(row["profile_id"]),
+            media_kind=str(row["media_kind"]),
+            original_path=str(row["original_path"]),
+            library_path=str(row["library_path"]),
+            sha256=str(row["sha256"]),
+            size_bytes=int(row["size_bytes"]),
+            sync_eligible=bool(row["sync_eligible"]),
+            created_at=str(row["created_at"]),
+        )
+
+    @staticmethod
+    def _to_job(row: sqlite3.Row) -> CloudSyncJob:
+        return CloudSyncJob(
+            job_id=int(row["job_id"]),
+            item_id=int(row["item_id"]),
+            profile_id=int(row["profile_id"]),
+            provider_key=str(row["provider_key"]),
+            bucket=str(row["bucket"]),
+            object_key=str(row["object_key"]),
+            status=str(row["status"]),
+            attempts=int(row["attempts"]),
+            sha256=str(row["sha256"]),
+            error=row["error"],
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    def ensure_workspace(
+        self,
+        profile_id: int,
+        *,
+        channel_id: str = "",
+        display_name: str = "",
+        workspace_dir: str | Path | None = None,
+    ) -> dict[str, str]:
+        identity = self._safe_component(channel_id or display_name or f"profile-{profile_id}")
+        root = (
+            Path(workspace_dir).expanduser()
+            if workspace_dir and str(workspace_dir).strip()
+            else self.library_root / f"{int(profile_id)}-{identity}" / "workspace"
+        )
+        root = root.resolve()
+        directories = {
+            "root": root,
+            "videos": root / "library" / "videos",
+            "thumbnails": root / "library" / "thumbnails",
+            "subtitles": root / "library" / "subtitles",
+            "project_files": root / "library" / "project_files",
+            "incoming": root / "incoming",
+            "approved": root / "approved",
+            "uploaded": root / "uploaded",
+            "archive": root / "archive",
+        }
+        for directory in directories.values():
+            directory.mkdir(parents=True, exist_ok=True)
+        return {key: str(value) for key, value in directories.items()}
+
+    def add_media(
+        self,
+        profile_id: int,
+        source_path: str | Path,
+        *,
+        media_kind: str = "videos",
+        workspace_dir: str | Path | None = None,
+        channel_id: str = "",
+        display_name: str = "",
+        sync_eligible: bool = False,
+    ) -> ChannelLibraryItem:
+        if media_kind not in _LIBRARY_KINDS:
+            raise ValueError(f"Unsupported library media kind: {media_kind}")
+        source = Path(source_path).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(str(source))
+        digest = self._hash_file(source)
+        size = source.stat().st_size
+        folders = self.ensure_workspace(
+            profile_id,
+            channel_id=channel_id,
+            display_name=display_name,
+            workspace_dir=workspace_dir,
+        )
+        safe_stem = self._safe_component(source.stem)
+        filename = f"{digest[:16]}_{safe_stem}{source.suffix.lower()}"
+        destination = Path(folders[media_kind]) / filename
+        now = self._now()
+
+        with self._connect() as db:
+            existing = db.execute("""
+                SELECT * FROM channel_library_items
+                WHERE profile_id=? AND media_kind=? AND sha256=?
+            """, (int(profile_id), media_kind, digest)).fetchone()
+            if existing is not None:
+                if sync_eligible and not existing["sync_eligible"]:
+                    db.execute("""
+                        UPDATE channel_library_items SET sync_eligible=1
+                        WHERE item_id=?
+                    """, (int(existing["item_id"]),))
+                    existing = db.execute("""
+                        SELECT * FROM channel_library_items WHERE item_id=?
+                    """, (int(existing["item_id"]),)).fetchone()
+                return self._to_item(existing)
+
+            if source != destination and not destination.exists():
+                temporary = destination.with_name(destination.name + ".part")
+                temporary.unlink(missing_ok=True)
+                try:
+                    shutil.copy2(source, temporary)
+                    if self._hash_file(temporary) != digest:
+                        raise IOError("Copied library file failed SHA-256 verification.")
+                    temporary.replace(destination)
+                finally:
+                    temporary.unlink(missing_ok=True)
+
+            cursor = db.execute("""
+                INSERT INTO channel_library_items (
+                    profile_id, media_kind, original_path, library_path,
+                    sha256, size_bytes, sync_eligible, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                int(profile_id), media_kind, str(source), str(destination),
+                digest, size, int(bool(sync_eligible)), now,
+            ))
+            row = db.execute("""
+                SELECT * FROM channel_library_items WHERE item_id=?
+            """, (cursor.lastrowid,)).fetchone()
+            return self._to_item(row)
+
+    def list_items(self, profile_id: int) -> list[ChannelLibraryItem]:
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT * FROM channel_library_items
+                WHERE profile_id=? ORDER BY created_at DESC, item_id DESC
+            """, (int(profile_id),)).fetchall()
+            return [self._to_item(row) for row in rows]
+
+    def set_sync_eligible(self, item_id: int, eligible: bool) -> ChannelLibraryItem:
+        with self._connect() as db:
+            cursor = db.execute("""
+                UPDATE channel_library_items SET sync_eligible=? WHERE item_id=?
+            """, (int(bool(eligible)), int(item_id)))
+            if cursor.rowcount != 1:
+                raise ValueError("Library item not found.")
+            row = db.execute("""
+                SELECT * FROM channel_library_items WHERE item_id=?
+            """, (int(item_id),)).fetchone()
+            return self._to_item(row)
+
+    def enqueue_sync(
+        self,
+        item_id: int,
+        *,
+        provider_key: str,
+        bucket: str,
+        object_prefix: str = "",
+        auto_sync_enabled: bool = False,
+        explicitly_requested: bool = False,
+    ) -> CloudSyncJob:
+        if not (auto_sync_enabled or explicitly_requested):
+            raise PermissionError(
+                "Cloud sync requires workspace auto-sync opt-in or an explicit sync request."
+            )
+        provider = str(provider_key or "").strip().lower()
+        bucket_name = str(bucket or "").strip()
+        if provider not in {"oracle_cloud", "cloudflare_r2", "google_cloud", "backblaze_b2"}:
+            raise ValueError("Provider is not approved for persistent cloud storage.")
+        if not bucket_name:
+            raise ValueError("A cloud bucket or container is required.")
+        prefix = str(object_prefix or "").strip().strip("/")
+        if prefix and any(part in {"", ".", ".."} for part in prefix.split("/")):
+            raise ValueError("Cloud object prefix contains an unsafe path segment.")
+
+        now = self._now()
+        with self._connect() as db:
+            item = db.execute("""
+                SELECT * FROM channel_library_items WHERE item_id=?
+            """, (int(item_id),)).fetchone()
+            if item is None:
+                raise ValueError("Library item not found.")
+            if not bool(item["sync_eligible"]):
+                raise PermissionError("This library item has not been approved for cloud sync.")
+            path = Path(item["library_path"])
+            if not path.is_file():
+                raise FileNotFoundError(str(path))
+            if self._hash_file(path) != str(item["sha256"]):
+                raise IOError("Library item changed after registration; re-import it before syncing.")
+            key = f"channels/{int(item['profile_id'])}/{item['media_kind']}/{path.name}"
+            if prefix:
+                key = f"{prefix}/{key}"
+            db.execute("""
+                INSERT INTO cloud_sync_jobs (
+                    item_id, profile_id, provider_key, bucket, object_key,
+                    status, attempts, sha256, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?)
+                ON CONFLICT(item_id, provider_key, bucket) DO UPDATE SET
+                    object_key=excluded.object_key,
+                    status=CASE
+                        WHEN cloud_sync_jobs.status='synced' THEN 'synced'
+                        ELSE 'queued'
+                    END,
+                    error=NULL,
+                    updated_at=excluded.updated_at
+            """, (
+                int(item_id), int(item["profile_id"]), provider, bucket_name,
+                key, str(item["sha256"]), now, now,
+            ))
+            row = db.execute("""
+                SELECT * FROM cloud_sync_jobs
+                WHERE item_id=? AND provider_key=? AND bucket=?
+            """, (int(item_id), provider, bucket_name)).fetchone()
+            return self._to_job(row)
+
+    def list_sync_jobs(
+        self, profile_id: int | None = None
+    ) -> list[CloudSyncJob]:
+        query = "SELECT * FROM cloud_sync_jobs"
+        parameters: tuple = ()
+        if profile_id is not None:
+            query += " WHERE profile_id=?"
+            parameters = (int(profile_id),)
+        query += " ORDER BY updated_at DESC, job_id DESC"
+        with self._connect() as db:
+            rows = db.execute(query, parameters).fetchall()
+            return [self._to_job(row) for row in rows]
+
+    def retry_failed_sync(self, job_id: int) -> CloudSyncJob:
+        now = self._now()
+        with self._connect() as db:
+            cursor = db.execute("""
+                UPDATE cloud_sync_jobs
+                SET status='queued', error=NULL, updated_at=?
+                WHERE job_id=? AND status='failed'
+            """, (now, int(job_id)))
+            if cursor.rowcount != 1:
+                raise ValueError("Only a failed cloud sync job can be retried.")
+            row = db.execute("""
+                SELECT * FROM cloud_sync_jobs WHERE job_id=?
+            """, (int(job_id),)).fetchone()
+            return self._to_job(row)
+
+    def process_sync_job(self, job_id: int, storage_client) -> CloudSyncJob:
+        now = self._now()
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT j.*, i.library_path, i.size_bytes AS local_size
+                FROM cloud_sync_jobs AS j
+                INNER JOIN channel_library_items AS i ON i.item_id=j.item_id
+                WHERE j.job_id=?
+            """, (int(job_id),)).fetchone()
+            if row is None:
+                raise ValueError("Cloud sync job not found.")
+            if row["status"] == "synced":
+                return self._to_job(row)
+            if row["status"] not in {"queued", "failed"}:
+                raise RuntimeError(f"Cloud sync job is already {row['status']}.")
+            db.execute("""
+                UPDATE cloud_sync_jobs
+                SET status='uploading', attempts=attempts+1, error=NULL, updated_at=?
+                WHERE job_id=?
+            """, (now, int(job_id)))
+            local_path = Path(row["library_path"])
+            expected_hash = str(row["sha256"])
+            expected_size = int(row["local_size"])
+            object_key = str(row["object_key"])
+
+        try:
+            if not local_path.is_file():
+                raise FileNotFoundError(str(local_path))
+            if local_path.stat().st_size != expected_size or self._hash_file(local_path) != expected_hash:
+                raise IOError("Local library file changed; refusing to sync unverified content.")
+            storage_client.upload_file(local_path, object_key)
+            storage_client.verify_object(
+                object_key,
+                expected_sha256=expected_hash,
+                expected_size=expected_size,
+            )
+        except Exception as error:
+            with self._connect() as db:
+                db.execute("""
+                    UPDATE cloud_sync_jobs
+                    SET status='failed', error=?, updated_at=? WHERE job_id=?
+                """, (str(error)[:2000], self._now(), int(job_id)))
+                failed = db.execute("""
+                    SELECT * FROM cloud_sync_jobs WHERE job_id=?
+                """, (int(job_id),)).fetchone()
+                return self._to_job(failed)
+
+        with self._connect() as db:
+            db.execute("""
+                UPDATE cloud_sync_jobs
+                SET status='synced', error=NULL, updated_at=? WHERE job_id=?
+            """, (self._now(), int(job_id)))
+            synced = db.execute("""
+                SELECT * FROM cloud_sync_jobs WHERE job_id=?
+            """, (int(job_id),)).fetchone()
+            return self._to_job(synced)
