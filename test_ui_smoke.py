@@ -1,5 +1,6 @@
 import os
 import tempfile
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -31,6 +32,15 @@ def main():
         assert window.database_status.text() == "Database: Connected"
         assert window.queue_page.queue_table.rowCount() == 0
         assert window.history_table.rowCount() == 0
+        assert window.backup_button.text() == "Create Database Backup"
+
+        with patch("app.ui.main_window.QMessageBox.information"):
+            window.backup_button.click()
+
+        backup_directory = os.path.join(temp_dir, "backups")
+        backups = os.listdir(backup_directory)
+        assert len(backups) == 1
+        assert backups[0].endswith(".sqlite3")
 
         window.refresh_timer.stop()
         window.queue_page.refresh_timer.stop()
@@ -39,6 +49,7 @@ def main():
     app.processEvents()
     print("PASS: Main window and all five pages initialize with an isolated database.")
     print("PASS: Dashboard, queue, and history refresh without production data.")
+    print("PASS: Settings can create a verified backup of the isolated test database.")
 
 
 if __name__ == "__main__":
