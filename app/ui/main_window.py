@@ -823,8 +823,67 @@ class YouTubeManagerWindow(QMainWindow):
         card_layout.addWidget(self.connect_button)
 
         layout.addWidget(account_card)
+
+        data_card = QFrame()
+        data_card.setObjectName("SettingsCard")
+
+        data_layout = QVBoxLayout(data_card)
+        data_layout.setContentsMargins(22, 22, 22, 22)
+        data_layout.setSpacing(12)
+
+        data_title = QLabel("Database and Backups")
+        data_title.setStyleSheet(
+            "font-size: 16pt; font-weight: bold;"
+        )
+        data_layout.addWidget(data_title)
+
+        self.database_path_label = QLabel(
+            f"Database: {self.database.db_path}"
+        )
+        self.database_path_label.setObjectName("SettingValue")
+        self.database_path_label.setWordWrap(True)
+        data_layout.addWidget(self.database_path_label)
+
+        backup_description = QLabel(
+            "Create a verified SQLite backup without changing the live database."
+        )
+        backup_description.setStyleSheet("color: #999999;")
+        backup_description.setWordWrap(True)
+        data_layout.addWidget(backup_description)
+
+        self.backup_button = QPushButton("Create Database Backup")
+        self.backup_button.setObjectName("ConnectButton")
+        self.backup_button.clicked.connect(self.create_database_backup)
+        data_layout.addWidget(self.backup_button)
+
+        layout.addWidget(data_card)
         layout.addStretch()
         return page
+
+    def create_database_backup(self):
+        self.backup_button.setEnabled(False)
+        self.backup_button.setText("Creating Backup...")
+
+        try:
+            backup_path = self.database.backup_database()
+            QMessageBox.information(
+                self,
+                "Backup Created",
+                (
+                    "The database backup was created and passed "
+                    "SQLite integrity verification.\n\n"
+                    f"Location:\n{backup_path}"
+                )
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Backup Failed",
+                f"The database backup could not be created:\n{error}"
+            )
+        finally:
+            self.backup_button.setEnabled(True)
+            self.backup_button.setText("Create Database Backup")
 
     def refresh_token_status(self):
         token_path = get_token_path()
