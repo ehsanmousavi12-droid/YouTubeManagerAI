@@ -1,4 +1,4 @@
-"""Centralized writable application-data paths.
+r"""Centralized writable application-data paths.
 
 Development preserves the existing G:\YouTubeManagerAI\development layout
 when it exists. Packaged Windows builds use %LOCALAPPDATA%\YouTubeManagerAI.
