@@ -1,4 +1,3 @@
-
 import os
 import json
 import sqlite3
@@ -193,6 +192,7 @@ class Database:
         status=None,
         progress=None,
         video_id=None,
+        channel_id=None,
         error=None,
         clear_error=False
     ):
@@ -220,6 +220,10 @@ class Database:
         if video_id is not None:
             fields.append("video_id = ?")
             values.append(video_id)
+
+        if channel_id is not None:
+            fields.append("channel_id = ?")
+            values.append(channel_id)
 
         if error is not None:
             fields.append("error = ?")
