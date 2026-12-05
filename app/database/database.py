@@ -887,7 +887,11 @@ class Database:
             source_connection.close()
             source_connection = None
 
-            os.replace(temporary_path, destination_path)
+            # A hard link publishes the already-verified file atomically
+            # and fails if another process created the destination meanwhile.
+            # Both paths are in the same directory, so they are on one volume.
+            os.link(temporary_path, destination_path)
+            os.remove(temporary_path)
             return destination_path
 
         except Exception:
