@@ -12,7 +12,7 @@ Windows desktop application for managing YouTube upload workflows, queue state, 
 - Channel profile registry, scheduling helpers, and a persistent scheduled-publication repository.
 - Optional subtitle sidecar validation and MP4 soft-subtitle command generation.
 - Offline monetization-risk heuristics; these are warnings, not a YouTube policy or monetization guarantee.
-- Verified SQLite backup and restore-to-new-file tools.
+- Verified SQLite backup and restore-to-new-file tools, with explicit backup upload to S3-compatible Oracle, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2 endpoints.
 - JSON main-data export/import with secret-field redaction, transactional merge, and duplicate skipping.
 - Fail-closed cloud-AI consent gate. No cloud AI provider is invoked by this gate.
 
@@ -66,7 +66,7 @@ Local JSON import/export and private-repository GitHub import/export are impleme
 ## Important limitations
 
 - The Queue UI supports manual scheduling, randomized hour windows, and processing due scheduled jobs while the application is open. Background dispatch while the application is closed is not implemented.
-- Storage providers are registry/planning entries; cloud storage connectors and credential flows are not yet implemented.
+- S3-compatible storage adapter and Settings UI are implemented for Oracle, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2. Real provider credentials/endpoints still need account-specific connection tests. MEGA remains planned; Telegram remains experimental temporary transfer only.
 - Cloud AI consent enforcement is a foundation only; no cloud AI feature currently consumes it.
 - Channel profile management is not yet fully integrated into multi-account OAuth selection in the UI.
 - Full end-to-end testing against the user's Windows machine, installed FFmpeg build, Google OAuth environment, and actual YouTube channels is still required before release.
