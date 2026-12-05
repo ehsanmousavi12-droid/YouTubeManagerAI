@@ -59,7 +59,7 @@ The executable is written to `dist/YouTubeManagerAI/YouTubeManagerAI.exe`. Distr
 
 ## Data exchange and GitHub
 
-Local JSON import/export is implemented. **Automatic GitHub synchronization of operational data is not implemented yet.** The source repository must be private before any such sync is enabled. Never commit OAuth tokens, resumable session URLs, private video files, or live database exports to a public repository.
+Local JSON import/export and private-repository GitHub import/export are implemented. In Settings, save a fine-grained GitHub token with repository Contents read/write permission, then use Export to GitHub or Import from GitHub. The application verifies that the target repository is private before every data transfer and stores the token in the operating-system credential store. The GitHub data file is compressed; exports above the Contents API size threshold are rejected. Never commit OAuth tokens, GitHub tokens, resumable session URLs, private video files, or live database exports to a public repository.
 
 ## Important limitations
 
