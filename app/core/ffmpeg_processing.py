@@ -130,4 +130,15 @@ class FFmpegProcessor:
             raise MediaProcessingError(
                 "FFmpeg reported success but the output file is missing or empty."
             )
+        try:
+            _, output_validation = self.validator.validate_file(destination)
+        except (FileNotFoundError, RuntimeError, ValueError) as error:
+            raise MediaProcessingError(
+                f"Could not verify normalized output media: {error}"
+            ) from error
+        if not output_validation.accepted or output_validation.requires_downscale:
+            raise MediaProcessingError(
+                "Normalized output did not satisfy the 1440p resolution policy: "
+                f"{output_validation.message}"
+            )
         return validation
