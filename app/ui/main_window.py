@@ -895,6 +895,10 @@ class YouTubeManagerWindow(QMainWindow):
         self.backup_button.clicked.connect(self.create_database_backup)
         data_layout.addWidget(self.backup_button)
 
+        self.restore_button = QPushButton("Restore Database Backup")
+        self.restore_button.clicked.connect(self.restore_database_backup)
+        data_layout.addWidget(self.restore_button)
+
         layout.addWidget(data_card)
         layout.addStretch()
         return page
@@ -923,6 +927,76 @@ class YouTubeManagerWindow(QMainWindow):
         finally:
             self.backup_button.setEnabled(True)
             self.backup_button.setText("Create Database Backup")
+
+    def restore_database_backup(self):
+        queue_worker = getattr(self.queue_page, "worker", None)
+        if self.upload_worker is not None or queue_worker is not None:
+            QMessageBox.warning(
+                self,
+                "Upload Running",
+                "Wait until all uploads have stopped before restoring a database."
+            )
+            return
+
+        source_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select YouTube Manager AI Database Backup",
+            "",
+            "SQLite Database (*.sqlite3 *.db *.sqlite);;All Files (*)"
+        )
+
+        if not source_path:
+            return
+
+        confirmation = QMessageBox.question(
+            self,
+            "Confirm Database Restore",
+            (
+                "This will replace the current application database.\n\n"
+                "A verified safety backup of the current database will be "
+                "created automatically before the restore.\n\n"
+                f"Selected backup:\n{source_path}\n\n"
+                "Continue?"
+            ),
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+
+        self.restore_button.setEnabled(False)
+        self.restore_button.setText("Restoring Database...")
+
+        try:
+            safety_backup = self.database.restore_database(source_path)
+            self.refresh_dashboard()
+            self.refresh_history()
+            self.queue_page.refresh_queue()
+
+            QMessageBox.information(
+                self,
+                "Database Restored",
+                (
+                    "The selected database backup was restored.\n\n"
+                    "A safety backup of the previous database is available at:\n"
+                    f"{safety_backup}"
+                )
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Database Restore Failed",
+                (
+                    "The database could not be restored. The previous "
+                    "database was preserved.\n\n"
+                    f"Details: {error}"
+                )
+            )
+        finally:
+            self.restore_button.setEnabled(True)
+            self.restore_button.setText("Restore Database Backup")
 
     def refresh_token_status(self):
         token_path = get_token_path()
