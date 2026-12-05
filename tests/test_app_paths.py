@@ -14,6 +14,7 @@ from app.core.app_paths import (
     get_data_directory,
     get_database_path,
     get_oauth_token_path,
+    get_ffmpeg_executable,
 )
 
 
@@ -39,6 +40,33 @@ class AppPathsTests(unittest.TestCase):
                     )
 
 
+
+
+    def test_ffmpeg_override_directory_is_used(self):
+        with tempfile.TemporaryDirectory() as temp:
+            executable = Path(temp) / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            executable.write_bytes(b"binary")
+            with patch.dict(os.environ, {"YOUTUBE_MANAGER_FFMPEG_DIR": temp}):
+                self.assertEqual(
+                    get_ffmpeg_executable("ffmpeg"),
+                    str(executable.resolve()),
+                )
+
+    def test_existing_development_ffmpeg_install_is_found(self):
+        with tempfile.TemporaryDirectory() as temp:
+            legacy = Path(temp) / "development"
+            ffmpeg_bin = (
+                legacy / "ffmpeg" / "ffmpeg-9.1-essentials_build" / "bin"
+            )
+            ffmpeg_bin.mkdir(parents=True)
+            executable = ffmpeg_bin / ("ffprobe.exe" if os.name == "nt" else "ffprobe")
+            executable.write_bytes(b"binary")
+            with patch.object(app_paths, "LEGACY_DEVELOPMENT_DIR", legacy):
+                with patch.dict(os.environ, {"YOUTUBE_MANAGER_FFMPEG_DIR": ""}, clear=False):
+                    self.assertEqual(
+                        get_ffmpeg_executable("ffprobe"),
+                        str(executable.resolve()),
+                    )
 
     def test_development_mode_preserves_legacy_database_location(self):
         with tempfile.TemporaryDirectory() as temp:
