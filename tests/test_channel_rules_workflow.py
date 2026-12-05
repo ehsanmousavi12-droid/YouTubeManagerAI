@@ -62,7 +62,7 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
             )
 
         self.source.with_suffix(".srt").write_text(
-            "1\\n00:00:00,000 --> 00:00:01,000\\nCaption\\n",
+            "1\n00:00:00,000 --> 00:00:01,000\nCaption\n",
             encoding="utf-8",
         )
         result = self.service._enforce_channel_rules(
