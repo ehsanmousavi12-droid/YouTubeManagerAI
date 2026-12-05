@@ -11,6 +11,7 @@ os.environ["YOUTUBE_MANAGER_DATA_DIR"] = _TEST_DATA.name
 from PySide6.QtWidgets import QApplication
 
 from app.ui.main_window import YouTubeManagerWindow
+from app.core.channel_profiles import ChannelProfileRegistry
 
 
 class DesktopUiSmokeTests(unittest.TestCase):
@@ -41,6 +42,15 @@ class DesktopUiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(window.github_status_label)
         self.assertIsNotNone(window.channel_combo)
         self.assertIsNotNone(window.channel_profiles_table)
+        registry = ChannelProfileRegistry(window.database.db_path)
+        registry.register(
+            "Smoke Test Channel",
+            "UC-smoke-test",
+            os.path.join(_TEST_DATA.name, "channel-token.json"),
+        )
+        window.refresh_channel_profiles()
+        self.assertEqual(window.channel_combo.count(), 2)
+        self.assertEqual(window.channel_combo.itemData(1), "UC-smoke-test")
         window.close()
         window.deleteLater()
         self.application.processEvents()
