@@ -168,9 +168,13 @@ class MediaIntakePage(QWidget):
             )
             self.url_input.clear()
             self.refresh_items()
-            if item.status != "received" or not item.media_path:
+            if item.status in {"pending_download", "download_failed"}:
                 source_url = item.source_reference.split("|", 1)[1]
                 self.start_download_item(item, source_url)
+            elif item.status == "duplicate":
+                self.status_label.setText(
+                    f"This URL is already marked as duplicate of intake #{item.duplicate_of_intake_id}."
+                )
         except Exception as error:
             QMessageBox.warning(self, "Could not register URL", str(error))
 
