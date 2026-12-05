@@ -22,7 +22,10 @@ UPLOAD_FIELDS = (
 QUEUE_FIELDS = (
     "id", "video_file", "source_video_file", "channel_id", "title", "description", "category_id", "privacy",
     "tags", "status", "result", "error", "created_at", "updated_at",
-    "category_key",
+    "category_key", "monetization_risk_level", "monetization_risk_report",
+    "monetization_inputs", "monetization_review_status",
+    "monetization_reviewed_at", "monetization_approved_at",
+    "monetization_review_notes",
 )
 
 
@@ -68,6 +71,39 @@ def build_export_payload(
         if not isinstance(tags, list):
             raise DataExchangeError("Queue job tags must be a list.")
         job["tags"] = tags
+
+        risk_report = job.get("monetization_risk_report", {})
+        if isinstance(risk_report, str):
+            try:
+                risk_report = json.loads(risk_report)
+            except json.JSONDecodeError as error:
+                raise DataExchangeError(
+                    "Monetization risk report contains invalid JSON."
+                ) from error
+        if not isinstance(risk_report, dict):
+            raise DataExchangeError("Monetization risk report must be an object.")
+        job["monetization_risk_report"] = risk_report
+
+        risk_inputs = job.get("monetization_inputs", {})
+        if isinstance(risk_inputs, str):
+            try:
+                risk_inputs = json.loads(risk_inputs)
+            except json.JSONDecodeError as error:
+                raise DataExchangeError(
+                    "Monetization review inputs contain invalid JSON."
+                ) from error
+        if not isinstance(risk_inputs, dict):
+            raise DataExchangeError("Monetization review inputs must be an object.")
+        job["monetization_inputs"] = risk_inputs
+
+        if job.get("monetization_risk_level", "unknown") not in {
+            "low", "medium", "high", "unknown"
+        }:
+            raise DataExchangeError("Queue job contains an invalid monetization risk level.")
+        if job.get("monetization_review_status", "pending") not in {
+            "pending", "cleared", "approved", "rejected"
+        }:
+            raise DataExchangeError("Queue job contains an invalid monetization review status.")
 
         result = job.get("result")
         if isinstance(result, str):
