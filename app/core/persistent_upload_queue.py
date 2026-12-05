@@ -186,6 +186,11 @@ class PersistentUploadQueue:
                 raise PermissionError(
                     "Monetization review is required before this video can upload."
                 )
+            if not self.database.ensure_monetization_review_current(job_id):
+                raise PermissionError(
+                    "The source video changed or became unavailable after review. "
+                    "Complete a new monetization review before uploading."
+                )
             result = self._process_job(
                 job,
                 progress_callback=progress_callback
