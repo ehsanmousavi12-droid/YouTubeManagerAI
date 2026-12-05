@@ -163,7 +163,7 @@ class MonetizationReviewDialog(QDialog):
         self.current_inputs = self._collect_inputs()
         report = self.checker.evaluate(
             title=self.job.get("title", ""),
-            description=self.job.get("description", ""),
+            description=self.job.get("description") or "",
             **self.current_inputs,
         )
         self.current_report = report
