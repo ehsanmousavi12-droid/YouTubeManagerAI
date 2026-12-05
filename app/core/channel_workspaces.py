@@ -46,6 +46,7 @@ class ChannelWorkspace:
     storage_bucket: str | None
     storage_prefix: str
     storage_credential_ref: str | None
+    auto_sync_enabled: bool
     created_at: str
     updated_at: str
 
@@ -87,6 +88,8 @@ class ChannelWorkspaceRegistry:
                     storage_bucket TEXT,
                     storage_prefix TEXT NOT NULL DEFAULT '',
                     storage_credential_ref TEXT,
+                    auto_sync_enabled INTEGER NOT NULL DEFAULT 0
+                        CHECK (auto_sync_enabled IN (0, 1)),
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY(profile_id)
@@ -94,6 +97,14 @@ class ChannelWorkspaceRegistry:
                         ON DELETE CASCADE
                 )
             """)
+            columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(channel_workspaces)"
+            ).fetchall()}
+            if "auto_sync_enabled" not in columns:
+                db.execute("""
+                    ALTER TABLE channel_workspaces
+                    ADD COLUMN auto_sync_enabled INTEGER NOT NULL DEFAULT 0
+                """)
             db.execute("""
                 UPDATE channel_workspaces
                 SET category_key = 'movie_scenes'
@@ -112,6 +123,7 @@ class ChannelWorkspaceRegistry:
             storage_bucket=row["storage_bucket"],
             storage_prefix=str(row["storage_prefix"]),
             storage_credential_ref=row["storage_credential_ref"],
+            auto_sync_enabled=bool(row["auto_sync_enabled"]),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
         )
@@ -231,6 +243,7 @@ class ChannelWorkspaceRegistry:
         storage_bucket: str | None = None,
         storage_prefix: str = "",
         storage_credential_ref: str | None = None,
+        auto_sync_enabled: bool = False,
     ) -> ChannelWorkspace:
         category = self._validate_category(category_key)
         directory = str(Path(workspace_dir).expanduser()) if str(workspace_dir).strip() else ""
@@ -246,9 +259,9 @@ class ChannelWorkspaceRegistry:
                 INSERT INTO channel_workspaces (
                     profile_id, category_key, workspace_dir,
                     storage_provider_key, storage_bucket, storage_prefix,
-                    storage_credential_ref, created_at, updated_at
+                    storage_credential_ref, auto_sync_enabled, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(profile_id) DO UPDATE SET
                     category_key = excluded.category_key,
                     workspace_dir = excluded.workspace_dir,
@@ -256,10 +269,11 @@ class ChannelWorkspaceRegistry:
                     storage_bucket = excluded.storage_bucket,
                     storage_prefix = excluded.storage_prefix,
                     storage_credential_ref = excluded.storage_credential_ref,
+                    auto_sync_enabled = excluded.auto_sync_enabled,
                     updated_at = excluded.updated_at
             """, (
                 int(profile_id), category, directory, provider, bucket,
-                prefix, credential, now, now,
+                prefix, credential, int(bool(auto_sync_enabled)), now, now,
             ))
             row = db.execute("""
                 SELECT * FROM channel_workspaces WHERE profile_id = ?
