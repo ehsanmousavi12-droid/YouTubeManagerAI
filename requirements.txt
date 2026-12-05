@@ -7,3 +7,4 @@ tzdata>=2025.2
 PyInstaller==6.22.3
 keyring>=25.6,<26
 boto3>=1.38,<2
+yt-dlp>=2025.1.15,<2027
