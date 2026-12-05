@@ -5,6 +5,7 @@ import json
 import csv
 import io
 import keyring
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QSettings
 from PySide6.QtWidgets import (
@@ -180,6 +181,87 @@ class ChannelAuthorizationWorker(QThread):
             self.failed.emit(str(error))
 
 
+class ChannelConnectionTestWorker(QThread):
+    results_ready = Signal(object)
+
+    def __init__(self, database_path, profiles):
+        super().__init__()
+        self.database_path = database_path
+        self.profiles = list(profiles)
+
+    @staticmethod
+    def _test_youtube(profile):
+        channel = YouTubeUploader(token_file=profile.token_file).get_channel()
+        if channel.get("id") != profile.youtube_channel_id:
+            raise RuntimeError(
+                "OAuth token returned a different YouTube channel ID."
+            )
+        return f"Connected: {channel.get('name', profile.display_name)}"
+
+    def _test_cloud(self, profile):
+        workspace = ChannelWorkspaceRegistry(
+            self.database_path
+        ).get_workspace(profile.profile_id)
+        if (
+            workspace is None
+            or not workspace.storage_provider_key
+            or not workspace.storage_bucket
+        ):
+            return "Not configured"
+        if not workspace.storage_credential_ref:
+            return "Credentials not saved"
+
+        service_name = (
+            f"YouTubeManagerAI.ChannelStorage.{profile.profile_id}"
+        )
+        saved = keyring.get_password(service_name, "config")
+        if not saved:
+            return "Credentials not found in Windows Credential Manager"
+
+        config_data = json.loads(saved)
+        config = S3StorageConfig(
+            provider_key=workspace.storage_provider_key,
+            endpoint_url=config_data.get("endpoint_url", ""),
+            region=config_data.get("region", ""),
+            bucket=workspace.storage_bucket,
+            access_key=config_data.get("access_key", ""),
+            secret_key=config_data.get("secret_key", ""),
+            key_prefix=workspace.storage_prefix,
+        )
+        S3CompatibleStorageClient(config).test_connection()
+        return "Connected: bucket reachable"
+
+    def run(self):
+        results = {
+            profile.profile_id: {
+                "display_name": profile.display_name,
+                "youtube": "Not tested",
+                "cloud": "Not tested",
+            }
+            for profile in self.profiles
+        }
+        tasks = {}
+        with ThreadPoolExecutor(
+            max_workers=max(1, min(20, len(self.profiles) * 2))
+        ) as executor:
+            for profile in self.profiles:
+                tasks[executor.submit(self._test_youtube, profile)] = (
+                    profile.profile_id, "youtube"
+                )
+                tasks[executor.submit(self._test_cloud, profile)] = (
+                    profile.profile_id, "cloud"
+                )
+            for future in as_completed(tasks):
+                profile_id, test_name = tasks[future]
+                try:
+                    results[profile_id][test_name] = future.result()
+                except Exception as error:
+                    results[profile_id][test_name] = (
+                        f"Failed: {error}"
+                    )
+        self.results_ready.emit(results)
+
+
 class YouTubeManagerWindow(QMainWindow):
 
     def __init__(self):
@@ -193,6 +275,8 @@ class YouTubeManagerWindow(QMainWindow):
         self.upload_worker = None
         self.queue_worker = None
         self.channel_worker = None
+        self.channel_test_worker = None
+        self.channel_test_results = {}
         self.selected_video_file = ""
 
         self.setStyleSheet("""
@@ -1440,9 +1524,10 @@ class YouTubeManagerWindow(QMainWindow):
         channels_layout.addWidget(channels_description)
 
         self.channel_profiles_table = QTableWidget()
-        self.channel_profiles_table.setColumnCount(3)
+        self.channel_profiles_table.setColumnCount(5)
         self.channel_profiles_table.setHorizontalHeaderLabels([
             "Channel Name", "YouTube Channel ID", "Status",
+            "YouTube Test", "Cloud Test",
         ])
         self.channel_profiles_table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers
@@ -1464,8 +1549,21 @@ class YouTubeManagerWindow(QMainWindow):
         self.add_channel_button = QPushButton("Authorize Another Channel")
         self.add_channel_button.setObjectName("PrimaryButton")
         self.add_channel_button.clicked.connect(self.add_youtube_channel)
+        self.test_selected_channel_button = QPushButton(
+            "Test Selected (YouTube + Cloud)"
+        )
+        self.test_selected_channel_button.clicked.connect(
+            self.test_selected_channel_connections
+        )
+        self.test_all_channels_button = QPushButton("Test All Channels")
+        self.test_all_channels_button.setObjectName("PrimaryButton")
+        self.test_all_channels_button.clicked.connect(
+            self.test_all_channel_connections
+        )
         channel_actions.addWidget(register_current_button)
         channel_actions.addWidget(self.add_channel_button)
+        channel_actions.addWidget(self.test_selected_channel_button)
+        channel_actions.addWidget(self.test_all_channels_button)
         channels_layout.addLayout(channel_actions)
 
         self.channel_profiles_status = QLabel("No channel profiles registered.")
@@ -1724,9 +1822,34 @@ class YouTubeManagerWindow(QMainWindow):
         )
         form.addRow("Storage prefix", self.workspace_prefix_input)
 
+        self.workspace_endpoint_input = QLineEdit()
+        self.workspace_endpoint_input.setPlaceholderText(
+            "https://object-storage.example.com"
+        )
+        form.addRow("Cloud endpoint (HTTPS)", self.workspace_endpoint_input)
+
+        self.workspace_region_input = QLineEdit("auto")
+        form.addRow("Cloud region", self.workspace_region_input)
+
+        self.workspace_access_key_input = QLineEdit()
+        self.workspace_access_key_input.setPlaceholderText(
+            "Leave blank to keep saved credentials"
+        )
+        form.addRow("Cloud access key", self.workspace_access_key_input)
+
+        self.workspace_secret_key_input = QLineEdit()
+        self.workspace_secret_key_input.setEchoMode(
+            QLineEdit.EchoMode.Password
+        )
+        self.workspace_secret_key_input.setPlaceholderText(
+            "Leave blank to keep saved credentials"
+        )
+        form.addRow("Cloud secret key", self.workspace_secret_key_input)
+
         self.workspace_credential_ref_input = QLineEdit()
+        self.workspace_credential_ref_input.setReadOnly(True)
         self.workspace_credential_ref_input.setPlaceholderText(
-            "Optional keyring reference; never enter a password here"
+            "Managed automatically in Windows Credential Manager"
         )
         form.addRow("Credential reference", self.workspace_credential_ref_input)
 
@@ -1835,6 +1958,19 @@ class YouTubeManagerWindow(QMainWindow):
         self.workspace_credential_ref_input.setText(
             workspace.storage_credential_ref or ""
         )
+        service_name = (
+            f"YouTubeManagerAI.ChannelStorage.{int(profile_id)}"
+        )
+        saved_config = keyring.get_password(service_name, "config")
+        config_data = json.loads(saved_config) if saved_config else {}
+        self.workspace_endpoint_input.setText(
+            config_data.get("endpoint_url", "")
+        )
+        self.workspace_region_input.setText(
+            config_data.get("region", "auto")
+        )
+        self.workspace_access_key_input.clear()
+        self.workspace_secret_key_input.clear()
         self.channel_workspace_status.setText(
             f"Editing workspace for {channel_item.text()}. "
             "Storage credentials are not stored in this form."
@@ -1857,24 +1993,62 @@ class YouTubeManagerWindow(QMainWindow):
             return
 
         try:
+            provider_key = self.workspace_provider_combo.currentData()
+            service_name = (
+                f"YouTubeManagerAI.ChannelStorage.{int(profile_id)}"
+            )
+            saved_text = keyring.get_password(service_name, "config")
+            cloud_config = json.loads(saved_text) if saved_text else {}
+            new_access_key = self.workspace_access_key_input.text().strip()
+            new_secret_key = self.workspace_secret_key_input.text().strip()
+            if bool(new_access_key) != bool(new_secret_key):
+                raise ValueError(
+                    "Enter both cloud access key and secret key, or leave both blank."
+                )
+            if new_access_key and new_secret_key:
+                cloud_config["access_key"] = new_access_key
+                cloud_config["secret_key"] = new_secret_key
+            cloud_config["endpoint_url"] = (
+                self.workspace_endpoint_input.text().strip()
+            )
+            cloud_config["region"] = (
+                self.workspace_region_input.text().strip()
+            )
+            has_credentials = bool(
+                cloud_config.get("access_key")
+                and cloud_config.get("secret_key")
+                and cloud_config.get("endpoint_url")
+                and cloud_config.get("region")
+            )
+            if provider_key and has_credentials:
+                keyring.set_password(
+                    service_name,
+                    "config",
+                    json.dumps(cloud_config),
+                )
+                credential_ref = f"channel-storage:{int(profile_id)}"
+            else:
+                credential_ref = None
+
             workspace = ChannelWorkspaceRegistry(
                 self.database.db_path
             ).update_workspace(
                 int(profile_id),
                 category_key=self.workspace_category_combo.currentData(),
                 workspace_dir=self.workspace_directory_input.text(),
-                storage_provider_key=self.workspace_provider_combo.currentData(),
+                storage_provider_key=provider_key,
                 storage_bucket=self.workspace_bucket_input.text(),
                 storage_prefix=self.workspace_prefix_input.text(),
-                storage_credential_ref=(
-                    self.workspace_credential_ref_input.text()
-                ),
+                storage_credential_ref=credential_ref,
             )
             self.refresh_channel_workspaces()
             self.channel_workspace_status.setText(
                 f"Workspace saved. Category: {workspace.category_label}. "
-                "Cloud assignment saved; credentials and connection testing "
-                "are not yet active."
+                + (
+                    "Cloud credentials saved in Windows Credential Manager."
+                    if workspace.storage_credential_ref
+                    else "Cloud credentials are not configured yet."
+                )
             )
         except Exception as error:
             QMessageBox.critical(
@@ -1901,15 +2075,23 @@ class YouTubeManagerWindow(QMainWindow):
 
             self.channel_profiles_table.setRowCount(len(profiles))
             for row, profile in enumerate(profiles):
+                test_result = self.channel_test_results.get(
+                    profile.profile_id, {}
+                )
                 values = [
                     profile.display_name,
                     profile.youtube_channel_id,
                     "Enabled" if profile.enabled else "Disabled",
+                    test_result.get("youtube", "Not tested"),
+                    test_result.get("cloud", "Not tested"),
                 ]
                 for column, value in enumerate(values):
-                    self.channel_profiles_table.setItem(
-                        row, column, QTableWidgetItem(str(value))
-                    )
+                    item = QTableWidgetItem(str(value))
+                    if column == 0:
+                        item.setData(
+                            Qt.ItemDataRole.UserRole, profile.profile_id
+                        )
+                    self.channel_profiles_table.setItem(row, column, item)
             self.channel_profiles_status.setText(
                 f"{len(profiles)} channel profile(s) connected."
             )
@@ -1919,6 +2101,81 @@ class YouTubeManagerWindow(QMainWindow):
                 self.channel_profiles_status.setText(
                     f"Could not load channel profiles: {error}"
                 )
+
+    def test_selected_channel_connections(self):
+        selected = self.channel_profiles_table.selectionModel().selectedRows()
+        if not selected:
+            QMessageBox.warning(
+                self, "Select a channel",
+                "Select a channel profile to test its YouTube and cloud connections."
+            )
+            return
+        row = selected[0].row()
+        item = self.channel_profiles_table.item(row, 0)
+        if item is None:
+            return
+        profile_id = item.data(Qt.ItemDataRole.UserRole)
+        profiles = ChannelProfileRegistry(
+            self.database.db_path
+        ).list_profiles(enabled_only=False)
+        selected_profiles = [
+            profile for profile in profiles
+            if profile.profile_id == profile_id
+        ]
+        self._start_channel_connection_tests(selected_profiles)
+
+    def test_all_channel_connections(self):
+        profiles = ChannelProfileRegistry(
+            self.database.db_path
+        ).list_profiles(enabled_only=True)
+        if not profiles:
+            QMessageBox.information(
+                self, "No channels",
+                "There are no enabled YouTube channel profiles to test."
+            )
+            return
+        self._start_channel_connection_tests(profiles)
+
+    def _start_channel_connection_tests(self, profiles):
+        if self.channel_test_worker is not None:
+            QMessageBox.warning(
+                self, "Tests already running",
+                "Wait for the current channel connection tests to finish."
+            )
+            return
+        if not profiles:
+            return
+        self.test_selected_channel_button.setEnabled(False)
+        self.test_all_channels_button.setEnabled(False)
+        self.channel_profiles_status.setText(
+            f"Testing YouTube and cloud connections for {len(profiles)} channel(s)..."
+        )
+        self.channel_test_worker = ChannelConnectionTestWorker(
+            self.database.db_path, profiles
+        )
+        self.channel_test_worker.results_ready.connect(
+            self.handle_channel_connection_test_results
+        )
+        self.channel_test_worker.finished.connect(
+            self.channel_connection_test_worker_finished
+        )
+        self.channel_test_worker.start()
+
+    def handle_channel_connection_test_results(self, results):
+        self.channel_test_results.update(results)
+        self.refresh_channel_profiles()
+        lines = []
+        for result in results.values():
+            lines.append(
+                f"{result['display_name']}: YouTube — {result['youtube']}; "
+                f"Cloud — {result['cloud']}"
+            )
+        self.channel_profiles_status.setText("\\n".join(lines))
+
+    def channel_connection_test_worker_finished(self):
+        self.test_selected_channel_button.setEnabled(True)
+        self.test_all_channels_button.setEnabled(True)
+        self.channel_test_worker = None
 
     def register_current_youtube_channel(self):
         try:
