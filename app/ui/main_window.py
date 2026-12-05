@@ -1436,11 +1436,12 @@ class YouTubeManagerWindow(QMainWindow):
         try:
             profiles = ChannelProfileRegistry(
                 self.database.db_path
-            ).list_profiles(enabled_only=True)
+            ).list_profiles(enabled_only=False)
+            enabled_profiles = [profile for profile in profiles if profile.enabled]
             self.channel_combo.blockSignals(True)
             self.channel_combo.clear()
             self.channel_combo.addItem("Current authorized account", None)
-            for profile in profiles:
+            for profile in enabled_profiles:
                 self.channel_combo.addItem(
                     profile.display_name,
                     profile.youtube_channel_id,
