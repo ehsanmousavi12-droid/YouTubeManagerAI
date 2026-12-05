@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from unittest.mock import patch
 
 from app.database.database import Database
@@ -29,7 +30,7 @@ def test_database_backup_is_consistent_and_non_destructive():
         assert created_path == explicit_backup
         assert os.path.isfile(explicit_backup)
 
-        with sqlite3.connect(explicit_backup) as backup_connection:
+        with closing(sqlite3.connect(explicit_backup)) as backup_connection:
             integrity = backup_connection.execute(
                 "PRAGMA integrity_check"
             ).fetchone()[0]
