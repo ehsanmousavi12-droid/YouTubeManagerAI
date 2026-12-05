@@ -43,6 +43,9 @@ class FFmpegProcessor:
         output_path: str | Path,
         validation: ResolutionValidation,
         overwrite: bool = False,
+        subtitle_path: str | Path | None = None,
+        subtitle_language: str = "eng",
+        subtitle_title: str = "Subtitles",
     ) -> list[str]:
         source = Path(input_path)
         destination = Path(output_path)
@@ -56,11 +59,20 @@ class FFmpegProcessor:
             "-loglevel", "error",
             "-y" if overwrite else "-n",
             "-i", str(source),
+        ]
+        if subtitle_path is not None:
+            command.extend(["-i", str(Path(subtitle_path))])
+        command.extend([
             "-map", "0:v:0",
             "-map", "0:a?",
-            "-sn",
-            "-dn",
-        ]
+        ])
+        if subtitle_path is not None:
+            command.extend([
+                "-map", "1:0",
+            ])
+        else:
+            command.append("-sn")
+        command.append("-dn")
         if validation.requires_downscale:
             width, height = validation.output_dimensions
             command.extend([
@@ -73,6 +85,14 @@ class FFmpegProcessor:
             "-pix_fmt", "yuv420p",
             "-c:a", "aac",
             "-b:a", "192k",
+        ])
+        if subtitle_path is not None:
+            command.extend([
+                "-c:s", "mov_text",
+                "-metadata:s:s:0", f"language={subtitle_language}",
+                "-metadata:s:s:0", f"title={subtitle_title}",
+            ])
+        command.extend([
             "-movflags", "+faststart",
             str(destination),
         ])
@@ -83,12 +103,23 @@ class FFmpegProcessor:
         input_path: str | Path,
         output_path: str | Path,
         overwrite: bool = False,
+        subtitle_path: str | Path | None = None,
+        subtitle_language: str = "eng",
+        subtitle_title: str = "Subtitles",
     ) -> ResolutionValidation:
         source = Path(input_path).expanduser().resolve()
         destination = Path(output_path).expanduser().resolve()
+        subtitle = (
+            Path(subtitle_path).expanduser().resolve()
+            if subtitle_path is not None
+            else None
+        )
 
         if not source.is_file():
             raise FileNotFoundError(str(source))
+        if subtitle is not None:
+            from app.core.subtitle_processing import SubtitleProcessor
+            subtitle = SubtitleProcessor.validate_sidecar(subtitle)
         if source == destination:
             raise MediaProcessingError("Input and output paths must be different.")
         if destination.suffix.lower() != ".mp4":
@@ -105,7 +136,15 @@ class FFmpegProcessor:
             raise MediaProcessingError(validation.message)
 
         destination.parent.mkdir(parents=True, exist_ok=True)
-        command = self.build_command(source, destination, validation, overwrite)
+        command = self.build_command(
+            source,
+            destination,
+            validation,
+            overwrite,
+            subtitle_path=subtitle,
+            subtitle_language=subtitle_language,
+            subtitle_title=subtitle_title,
+        )
         try:
             completed = subprocess.run(
                 command,
