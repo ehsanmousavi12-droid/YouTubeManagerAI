@@ -16,7 +16,7 @@ class ScheduledPublicationError(ValueError):
 
 
 class ScheduledPublicationRepository:
-    VALID_STATUSES = {"pending", "dispatched", "cancelled"}
+    VALID_STATUSES = {"pending", "dispatched", "cancelled", "failed"}
 
     def __init__(self, database_path: str | Path):
         self.database_path = Path(database_path).expanduser().resolve()
@@ -46,7 +46,7 @@ class ScheduledPublicationRepository:
                     publish_at_utc TEXT NOT NULL,
                     timezone_name TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending'
-                        CHECK(status IN ('pending', 'dispatched', 'cancelled')),
+                        CHECK(status IN ('pending', 'dispatched', 'cancelled', 'failed')),
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
