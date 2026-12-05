@@ -13,8 +13,9 @@ DB_PATH = os.path.join(DB_DIR, "youtube_manager.db")
 
 class Database:
 
-    def __init__(self, db_path=DB_PATH):
-        self.db_path = os.path.abspath(db_path)
+    def __init__(self, db_path=None):
+        selected_path = db_path if db_path is not None else get_database_path()
+        self.db_path = os.path.abspath(selected_path)
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self.initialize()
 
