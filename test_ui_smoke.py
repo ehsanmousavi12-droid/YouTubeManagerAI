@@ -33,6 +33,7 @@ def main():
         assert window.queue_page.queue_table.rowCount() == 0
         assert window.history_table.rowCount() == 0
         assert window.backup_button.text() == "Create Database Backup"
+        assert window.queue_page.retry_button.text() == "Retry Selected"
 
         linked = database.create_queue_job_with_history(
             video_file="sample.mp4",
@@ -68,6 +69,7 @@ def main():
     print("PASS: Dashboard, queue, and history refresh without production data.")
     print("PASS: Settings can create a verified backup of the isolated test database.")
     print("PASS: Queue progress displays the linked history value.")
+    print("PASS: Queue exposes the guarded safe-retry action.")
 
 
 if __name__ == "__main__":
