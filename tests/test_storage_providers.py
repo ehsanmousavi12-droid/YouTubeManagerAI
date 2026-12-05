@@ -34,9 +34,14 @@ class StorageProviderRegistryTests(unittest.TestCase):
             spec,
         )
 
-    def test_planned_provider_cannot_be_claimed_available(self):
+    def test_s3_compatible_providers_are_available(self):
+        for key in ("oracle_cloud", "cloudflare_r2", "google_cloud", "backblaze_b2"):
+            spec = self.registry.assert_can_use_for_persistent_storage(key)
+            self.assertEqual(spec.status, ProviderStatus.AVAILABLE)
+
+    def test_mega_remains_planned(self):
         with self.assertRaisesRegex(RuntimeError, "planned, not implemented"):
-            self.registry.assert_can_use_for_persistent_storage("cloudflare_r2")
+            self.registry.assert_can_use_for_persistent_storage("mega")
 
     def test_experimental_can_be_hidden_from_default_ui_listing(self):
         keys = {spec.key for spec in self.registry.list_providers(include_experimental=False)}
