@@ -76,3 +76,6 @@ upload_verify.py
 data/
 exports/
 backups/
+
+# Per-channel OAuth credentials
+channels/
