@@ -43,6 +43,14 @@ class MonetizationRiskCheckerTests(unittest.TestCase):
         report = self.checker.evaluate(title="Title", music_rights_confirmed=True)
         self.assertEqual(report.overall_level, RiskLevel.UNKNOWN)
 
+    def test_unknown_source_remains_unknown_when_other_medium_findings_exist(self):
+        report = self.checker.evaluate(
+            title="Unverified source",
+            footage_source="unknown",
+            music_rights_confirmed=False,
+        )
+        self.assertEqual(report.overall_level, RiskLevel.UNKNOWN)
+
     def test_unconfirmed_music_rights_adds_finding(self):
         report = self.checker.evaluate(
             title="Title",
