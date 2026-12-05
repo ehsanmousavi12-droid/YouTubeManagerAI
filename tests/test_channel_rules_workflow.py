@@ -122,7 +122,7 @@ class ChannelRulesUploadWorkflowTests(unittest.TestCase):
     def test_subtitle_sidecar_is_passed_to_media_processor_for_embedding(self):
         subtitle = self.source.with_suffix(".srt")
         subtitle.write_text(
-            "1\\n00:00:00,000 --> 00:00:01,000\\nCaption\\n",
+            "1\n00:00:00,000 --> 00:00:01,000\\nCaption\\n",
             encoding="utf-8",
         )
         self.service.media_processor = Mock()
