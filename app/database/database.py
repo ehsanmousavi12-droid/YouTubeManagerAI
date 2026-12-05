@@ -103,7 +103,8 @@ class Database:
                 "resumable_session_uri": "TEXT",
                 "upload_file_size": "INTEGER",
                 "uploaded_bytes": "INTEGER DEFAULT 0",
-                "file_signature": "TEXT"
+                "file_signature": "TEXT",
+                "source_video_file": "TEXT"
             }
 
             for column, definition in migrations.items():
@@ -313,11 +314,12 @@ class Database:
         with self.connect() as db:
             cursor = db.execute("""
                 INSERT INTO queue_jobs (
-                    video_file, title, description, category_id,
+                    video_file, source_video_file, title, description, category_id,
                     privacy, tags, status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
             """, (
+                video_file,
                 video_file,
                 title,
                 description,
@@ -360,11 +362,12 @@ class Database:
 
             queue_cursor = db.execute("""
                 INSERT INTO queue_jobs (
-                    video_file, title, description, category_id,
+                    video_file, source_video_file, title, description, category_id,
                     privacy, tags, status, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
             """, (
+                video_file,
                 video_file,
                 title,
                 description,
@@ -440,6 +443,33 @@ class Database:
                 jobs.append(job)
 
             return jobs
+
+    def update_queue_job_media_path(self, job_id, owner_id, processed_file):
+        """Persist a normalized media path while retaining the original source."""
+        if not owner_id:
+            raise ValueError("Queue-job owner ID is required.")
+        if not processed_file:
+            raise ValueError("Processed media path is required.")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.connect() as db:
+            cursor = db.execute("""
+                UPDATE queue_jobs
+                SET source_video_file = COALESCE(source_video_file, video_file),
+                    video_file = ?,
+                    file_signature = NULL,
+                    upload_file_size = NULL,
+                    uploaded_bytes = 0,
+                    resumable_session_uri = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                  AND status = 'uploading'
+                  AND owner_id = ?
+            """, (processed_file, now, job_id, owner_id))
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    "Could not persist normalized media path: "
+                    "queue job is missing or ownership was lost."
+                )
 
     def update_queue_job(
         self,
