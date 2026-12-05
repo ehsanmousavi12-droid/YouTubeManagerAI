@@ -105,29 +105,58 @@ def validate_import_payload(payload: Any) -> dict[str, Any]:
     if not isinstance(uploads, list) or not isinstance(jobs, list):
         raise DataExchangeError("Upload history and queue jobs must be arrays.")
 
+    valid_privacy = {"private", "unlisted", "public"}
+    valid_upload_status = {"queued", "completed", "failed", "interrupted"}
+    valid_queue_status = {"queued", "completed", "failed", "interrupted"}
+
     validated_uploads = []
     for record in uploads:
         if not isinstance(record, dict):
             raise DataExchangeError("Every upload history item must be an object.")
-        if not record.get("title"):
-            raise DataExchangeError("Upload history items require a title.")
+        if not isinstance(record.get("title"), str) or not record["title"].strip():
+            raise DataExchangeError("Upload history items require a non-empty title.")
+        if record.get("privacy", "private") not in valid_privacy:
+            raise DataExchangeError("Upload history contains invalid privacy setting.")
+        if record.get("status", "queued") not in valid_upload_status:
+            raise DataExchangeError("Upload history contains an unsupported status.")
+        progress = record.get("progress", 0)
+        if isinstance(progress, bool) or not isinstance(progress, (int, float)):
+            raise DataExchangeError("Upload progress must be numeric.")
+        if not 0 <= progress <= 100:
+            raise DataExchangeError("Upload progress must be between 0 and 100.")
         validated_uploads.append(_select_fields(record, UPLOAD_FIELDS))
 
     validated_jobs = []
     for record in jobs:
         if not isinstance(record, dict):
             raise DataExchangeError("Every queue job item must be an object.")
-        if not record.get("title"):
-            raise DataExchangeError("Queue jobs require a title.")
-        privacy = record.get("privacy", "private")
-        if privacy not in {"private", "unlisted", "public"}:
+        if not isinstance(record.get("title"), str) or not record["title"].strip():
+            raise DataExchangeError("Queue jobs require a non-empty title.")
+        if record.get("privacy", "private") not in valid_privacy:
             raise DataExchangeError("Queue job contains invalid privacy setting.")
-        status = record.get("status", "queued")
-        if status not in {"queued", "completed", "failed", "interrupted"}:
-            raise DataExchangeError(
-                "Import may not contain active uploading jobs."
-            )
-        validated_jobs.append(_select_fields(record, QUEUE_FIELDS))
+        if record.get("status", "queued") not in valid_queue_status:
+            raise DataExchangeError("Import may not contain active uploading jobs.")
+        tags = record.get("tags", [])
+        if isinstance(tags, str):
+            try:
+                tags = json.loads(tags)
+            except json.JSONDecodeError as error:
+                raise DataExchangeError("Queue job tags contain invalid JSON.") from error
+        if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
+            raise DataExchangeError("Queue job tags must be an array of strings.")
+        result = record.get("result")
+        if isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except json.JSONDecodeError as error:
+                raise DataExchangeError("Queue job result contains invalid JSON.") from error
+        if result is not None and not isinstance(result, dict):
+            raise DataExchangeError("Queue job result must be an object.")
+        video_id = (result or {}).get("id") or (result or {}).get("video_id")
+        normalized = _select_fields(record, QUEUE_FIELDS)
+        normalized["tags"] = tags
+        normalized["result"] = {"video_id": video_id} if video_id else None
+        validated_jobs.append(normalized)
 
     return {
         "format": DATA_FORMAT,
