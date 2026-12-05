@@ -219,7 +219,8 @@ class UploadService:
         progress_callback=None,
         job_id=None,
         owner_id=None,
-        channel_id=None
+        channel_id=None,
+        cancel_event=None
     ):
 
         if job_id is None:
@@ -270,7 +271,8 @@ class UploadService:
 
             return queue.process_job(
                 job_id,
-                progress_callback=progress_callback
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
             )
 
         if not owner_id:
@@ -371,6 +373,10 @@ class UploadService:
             return result
 
         try:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError(
+                    "Upload cancelled by user; resumable session preserved."
+                )
             self.database.update_upload(
                 upload_id,
                 status="uploading",
@@ -385,6 +391,10 @@ class UploadService:
             video_file = self._prepare_media_for_upload(
                 source_candidate, preflight_report, job_id, owner_id
             )
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError(
+                    "Upload cancelled by user; resumable session preserved."
+                )
 
             def report_progress(percentage):
                 self.database.update_upload(
@@ -397,17 +407,20 @@ class UploadService:
 
             resumable_uploader = self._get_resumable_uploader()
 
-            result = resumable_uploader.upload(
-                job_id=job_id,
-                video_file=video_file,
-                title=title,
-                description=description,
-                category_id=category_id,
-                privacy=privacy,
-                tags=tags,
-                progress_callback=report_progress,
-                owner_id=owner_id
-            )
+            upload_arguments = {
+                "job_id": job_id,
+                "video_file": video_file,
+                "title": title,
+                "description": description,
+                "category_id": category_id,
+                "privacy": privacy,
+                "tags": tags,
+                "progress_callback": report_progress,
+                "owner_id": owner_id,
+            }
+            if cancel_event is not None:
+                upload_arguments["cancel_event"] = cancel_event
+            result = resumable_uploader.upload(**upload_arguments)
 
             video_id = self._get_video_id(result)
 
@@ -452,7 +465,11 @@ class UploadService:
                 ):
                     self.database.update_upload(
                         upload_id,
-                        status="failed",
+                        status=(
+                            "interrupted"
+                            if isinstance(error, InterruptedError)
+                            else "failed"
+                        ),
                         error=str(error)
                     )
 
