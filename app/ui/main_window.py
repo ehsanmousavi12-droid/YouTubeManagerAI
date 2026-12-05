@@ -41,6 +41,7 @@ from app.core.data_exchange import build_export_payload, export_to_json
 from app.core.main_data_importer import MainDataImporter
 from app.core.schedule_planner import SchedulePlanner
 from app.core.scheduled_publication_repository import ScheduledPublicationRepository
+from app.core.persistent_upload_queue import PersistentUploadQueue
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -90,6 +91,52 @@ class UploadWorker(QThread):
             self.upload_failed.emit(str(error))
 
 
+class QueueProcessingWorker(QThread):
+    batch_finished = Signal(object)
+
+    def __init__(self, database_path, jobs):
+        super().__init__()
+        self.database_path = database_path
+        self.jobs = jobs
+
+    def run(self):
+        outcomes = []
+        try:
+            database = Database(self.database_path)
+            service = UploadService(database=database)
+            queue = PersistentUploadQueue(
+                upload_service=service,
+                database=database,
+            )
+            schedules = ScheduledPublicationRepository(self.database_path)
+
+            for entry in self.jobs:
+                job_id = int(entry["queue_job_id"])
+                try:
+                    result = queue.process_job(job_id)
+                    schedule_id = entry.get("schedule_id")
+                    if schedule_id is not None:
+                        schedules.set_status(schedule_id, "dispatched")
+                    outcomes.append({
+                        "job_id": job_id,
+                        "success": True,
+                        "result": result,
+                    })
+                except Exception as error:
+                    outcomes.append({
+                        "job_id": job_id,
+                        "success": False,
+                        "error": str(error),
+                    })
+        except Exception as error:
+            outcomes.append({
+                "job_id": None,
+                "success": False,
+                "error": str(error),
+            })
+        self.batch_finished.emit(outcomes)
+
+
 class YouTubeManagerWindow(QMainWindow):
 
     def __init__(self):
@@ -101,6 +148,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.database = Database()
         self.upload_history = UploadHistory(self.database)
         self.upload_worker = None
+        self.queue_worker = None
         self.selected_video_file = ""
 
         self.setStyleSheet("""
@@ -539,12 +587,17 @@ class YouTubeManagerWindow(QMainWindow):
         self.upload_status_label.setStyleSheet("color: #aaaaaa;")
         layout.addWidget(self.upload_status_label)
 
-        self.start_upload_button = QPushButton(
-            "Start YouTube Upload"
+        upload_actions = QHBoxLayout()
+        self.add_to_queue_button = QPushButton("Add to Queue")
+        self.add_to_queue_button.clicked.connect(
+            self.add_current_video_to_queue
         )
+        self.start_upload_button = QPushButton("Start YouTube Upload")
         self.start_upload_button.setObjectName("PrimaryButton")
         self.start_upload_button.clicked.connect(self.start_upload)
-        layout.addWidget(self.start_upload_button)
+        upload_actions.addWidget(self.add_to_queue_button)
+        upload_actions.addWidget(self.start_upload_button)
+        layout.addLayout(upload_actions)
 
         layout.addStretch()
         return page
@@ -786,11 +839,18 @@ class YouTubeManagerWindow(QMainWindow):
         schedule_button = QPushButton("Schedule Selected Job")
         schedule_button.setObjectName("PrimaryButton")
         schedule_button.clicked.connect(self.schedule_selected_job)
+        upload_now_button = QPushButton("Upload Selected Now")
+        upload_now_button.clicked.connect(self.process_selected_queue_job)
+        due_button = QPushButton("Process Due Schedules")
+        due_button.setObjectName("PrimaryButton")
+        due_button.clicked.connect(self.process_due_scheduled_jobs)
         schedule_refresh = QPushButton("Refresh Schedules")
         schedule_refresh.clicked.connect(self.refresh_schedules)
         schedule_header.addWidget(schedule_title)
         schedule_header.addStretch()
+        schedule_header.addWidget(upload_now_button)
         schedule_header.addWidget(schedule_button)
+        schedule_header.addWidget(due_button)
         schedule_header.addWidget(schedule_refresh)
         layout.addLayout(schedule_header)
 
@@ -834,6 +894,117 @@ class YouTubeManagerWindow(QMainWindow):
                     self.queue_table.setItem(row_index, column_index, item)
         except Exception as error:
             print(f"Could not refresh upload queue: {error}")
+
+    def add_current_video_to_queue(self):
+        if not self.selected_video_file or not os.path.isfile(self.selected_video_file):
+            QMessageBox.warning(self, "Select a video", "Choose an existing video file first.")
+            return
+        title = self.title_input.text().strip()
+        if not title:
+            QMessageBox.warning(self, "Missing title", "Enter a video title first.")
+            return
+
+        tags = [
+            tag.strip()
+            for tag in self.tags_input.text().split(",")
+            if tag.strip()
+        ]
+        self.add_to_queue_button.setEnabled(False)
+        try:
+            result = UploadService(database=self.database).enqueue(
+                video_file=self.selected_video_file,
+                title=title,
+                description=self.description_input.toPlainText(),
+                category_id=self.category_combo.currentData(),
+                privacy=self.privacy_combo.currentData(),
+                tags=tags,
+            )
+            self.upload_status_label.setText(
+                f"Added to queue. Job ID: {result['job_id']}"
+            )
+            self.refresh_queue()
+            self.refresh_history()
+            self.refresh_dashboard()
+            QMessageBox.information(
+                self,
+                "Added to queue",
+                f"Job {result['job_id']} is saved and has not been uploaded.",
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Could not add to queue", str(error))
+        finally:
+            self.add_to_queue_button.setEnabled(True)
+
+    def process_selected_queue_job(self):
+        if self.queue_worker is not None:
+            QMessageBox.warning(self, "Queue busy", "A queue-processing task is already running.")
+            return
+        selected_rows = self.queue_table.selectionModel().selectedRows()
+        if not selected_rows:
+            QMessageBox.warning(self, "Select a queue job", "Select a queued job first.")
+            return
+        row = selected_rows[0].row()
+        job_id_item = self.queue_table.item(row, 0)
+        status_item = self.queue_table.item(row, 2)
+        if job_id_item is None or status_item is None or status_item.text() != "queued":
+            QMessageBox.warning(self, "Job is not queued", "Only queued jobs can be uploaded.")
+            return
+        pending = ScheduledPublicationRepository(self.database.db_path).list_pending()
+        if any(int(item["queue_job_id"]) == int(job_id_item.text()) for item in pending):
+            QMessageBox.warning(
+                self,
+                "Job has a schedule",
+                "This job has a pending schedule. Use Process Due Schedules when its time arrives.",
+            )
+            return
+        self.start_queue_processing([{"queue_job_id": int(job_id_item.text())}])
+
+    def process_due_scheduled_jobs(self):
+        if self.queue_worker is not None:
+            QMessageBox.warning(self, "Queue busy", "A queue-processing task is already running.")
+            return
+        repository = ScheduledPublicationRepository(self.database.db_path)
+        due = repository.list_due()
+        if not due:
+            QMessageBox.information(
+                self,
+                "No schedules due",
+                "There are no scheduled publications due yet.",
+            )
+            return
+        jobs = [
+            {"queue_job_id": item["queue_job_id"], "schedule_id": item["schedule_id"]}
+            for item in due
+        ]
+        self.start_queue_processing(jobs)
+
+    def start_queue_processing(self, jobs):
+        self.queue_worker = QueueProcessingWorker(self.database.db_path, jobs)
+        self.queue_worker.batch_finished.connect(self.handle_queue_batch_finished)
+        self.queue_worker.finished.connect(self.queue_worker_finished)
+        self.queue_worker.start()
+
+    def handle_queue_batch_finished(self, outcomes):
+        self.refresh_queue()
+        self.refresh_history()
+        self.refresh_dashboard()
+        self.refresh_schedules()
+        succeeded = [item for item in outcomes if item["success"]]
+        failed = [item for item in outcomes if not item["success"]]
+        summary = (
+            f"Completed: {len(succeeded)}\n"
+            f"Failed: {len(failed)}"
+        )
+        if failed:
+            summary += "\n\n" + "\n".join(
+                f"Job {item['job_id']}: {item['error']}" for item in failed
+            )
+            QMessageBox.warning(self, "Queue processing finished", summary)
+        else:
+            QMessageBox.information(self, "Queue processing finished", summary)
+
+    def queue_worker_finished(self):
+        self.queue_worker = None
 
     def refresh_schedules(self):
         try:
