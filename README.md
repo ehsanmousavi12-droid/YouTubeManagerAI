@@ -59,6 +59,19 @@ The executable is written to `dist/YouTubeManagerAI/YouTubeManagerAI.exe`. Distr
 - Set `YOUTUBE_MANAGER_DATA_DIR` to override the data location.
 - OAuth tokens, databases, backups, logs, and local exports must remain outside source control.
 
+## Cloud object storage
+
+The Settings page includes an S3-compatible adapter for Oracle Cloud, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2. Enter the endpoint, region, bucket, and key prefix; access and secret keys are stored in the operating-system credential store. Use the connection test before uploading a verified SQLite backup.
+
+Typical endpoint formats (replace placeholders with values from the provider console):
+
+- Cloudflare R2: `https://<account-id>.r2.cloudflarestorage.com`
+- Backblaze B2: `https://s3.<region>.backblazeb2.com`
+- Google Cloud Storage: `https://storage.googleapis.com` with S3 interoperability HMAC keys
+- Oracle Cloud: `https://<namespace>.compat.objectstorage.<region>.oraclecloud.com`
+
+Use a private bucket. Full database backups contain local upload history, queue state, channel IDs, and resumable-session state. MEGA and Telegram are not enabled for persistent backup storage.
+
 ## Data exchange and GitHub
 
 Local JSON import/export and private-repository GitHub import/export are implemented. In Settings, save a fine-grained GitHub token with repository Contents read/write permission, then use Export to GitHub or Import from GitHub. The application verifies that the target repository is private before every data transfer and stores the token in the operating-system credential store. The GitHub data file is compressed; exports above the Contents API size threshold are rejected. Never commit OAuth tokens, GitHub tokens, resumable session URLs, private video files, or live database exports to a public repository.
