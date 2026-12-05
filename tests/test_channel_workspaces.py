@@ -79,6 +79,24 @@ class ChannelWorkspaceRegistryTests(unittest.TestCase):
             "youtube-manager:storage:channel-one",
         )
 
+    def test_cloud_auto_sync_is_off_by_default_and_requires_explicit_opt_in(self):
+        default_workspace = self.workspace_registry.ensure_workspace(
+            self.profile.profile_id
+        )
+        self.assertFalse(default_workspace.auto_sync_enabled)
+        enabled = self.workspace_registry.update_workspace(
+            self.profile.profile_id,
+            category_key="funny_animals",
+            workspace_dir="channels/funny-animals",
+            auto_sync_enabled=True,
+        )
+        self.assertTrue(enabled.auto_sync_enabled)
+        self.assertTrue(
+            self.workspace_registry.get_workspace(
+                self.profile.profile_id
+            ).auto_sync_enabled
+        )
+
     def test_channels_can_have_different_storage_assignments(self):
         second = self.profiles.register(
             "Movie Scenes", "UC_movie_scenes", "tokens/movie-scenes.json"
