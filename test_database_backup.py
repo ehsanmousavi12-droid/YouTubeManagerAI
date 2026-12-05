@@ -125,7 +125,9 @@ def test_restore_validates_backup_and_creates_safety_copy():
         restored_job = live_database.get_queue_job(new_job_id)
         assert restored_job is not None
         assert restored_job["title"] == "Restored record"
-        assert live_database.get_queue_job(old_job_id) is None
+        live_jobs = live_database.get_all_queue_jobs()
+        assert len(live_jobs) == 1
+        assert live_jobs[0]["title"] == "Restored record"
 
         # The selected source backup is never changed or deleted.
         assert os.path.isfile(source_path)
