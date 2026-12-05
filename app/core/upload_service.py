@@ -30,6 +30,31 @@ class UploadService:
         self.preflight = preflight
         self.media_processor = media_processor
 
+    def _get_channel_category(self, channel_id):
+        if not channel_id:
+            return "uncategorized"
+        try:
+            with self.database.connect() as db:
+                row = db.execute(
+                    """
+                    SELECT category_key
+                    FROM channel_workspaces
+                    WHERE profile_id = (
+                        SELECT profile_id FROM channel_profiles
+                        WHERE youtube_channel_id = ?
+                    )
+                    """,
+                    (channel_id,),
+                ).fetchone()
+            return row["category_key"] if row else "uncategorized"
+        except Exception:
+            logger.debug(
+                "Channel workspace category is not available for %s",
+                channel_id,
+                exc_info=True,
+            )
+            return "uncategorized"
+
     def enqueue(
         self,
         video_file,
@@ -74,6 +99,7 @@ class UploadService:
             privacy=privacy,
             tags=tags,
             channel_id=selected_channel_id,
+            category_key=self._get_channel_category(selected_channel_id),
         )
 
     def _run_upload_preflight(self, video_file):
@@ -221,7 +247,8 @@ class UploadService:
                 category_id=category_id,
                 privacy=privacy,
                 tags=tags,
-                channel_id=selected_channel_id
+                channel_id=selected_channel_id,
+                category_key=self._get_channel_category(selected_channel_id),
             )
 
             job_id = created["job_id"]
@@ -302,7 +329,8 @@ class UploadService:
                 channel_id=channel_id,
                 description=description,
                 privacy=privacy,
-                queue_job_id=job_id
+                queue_job_id=job_id,
+                category_key=queue_job.get("category_key", "uncategorized"),
             )
         else:
             upload_id = upload_record["id"]
