@@ -125,12 +125,17 @@ class MediaIntakePage(QWidget):
         self.refresh_items()
 
     def refresh_channels(self):
+        previous_profile_id = self.channel_combo.currentData()
         self.channel_combo.clear()
         for channel in self.channels.list_channels(enabled_only=True):
             self.channel_combo.addItem(
                 f"{channel.profile.display_name} — {channel.workspace.category_label}",
                 channel.profile.profile_id,
             )
+        if previous_profile_id is not None:
+            preserved_index = self.channel_combo.findData(previous_profile_id)
+            if preserved_index >= 0:
+                self.channel_combo.setCurrentIndex(preserved_index)
         if not self.channel_combo.count():
             self.status_label.setText(
                 "No enabled channel profiles. Connect a channel and assign its category "
