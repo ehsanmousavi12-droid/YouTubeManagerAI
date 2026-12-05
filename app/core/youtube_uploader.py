@@ -13,15 +13,13 @@ from googleapiclient.errors import HttpError
 from app.core.paths import get_token_path
 
 
-TOKEN_FILE = get_token_path()
-
 logger = logging.getLogger(__name__)
 
 
 class YouTubeUploader:
 
-    def __init__(self, token_file=TOKEN_FILE):
-        self.token_file = token_file
+    def __init__(self, token_file=None):
+        self.token_file = token_file or get_token_path()
         self.youtube = None
 
     def authenticate(self):
