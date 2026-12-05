@@ -76,6 +76,9 @@ def run_test():
             title="Retry Exhaustion Test"
         )
 
+        owner_id = "retry-exhaustion-test-owner"
+        assert database.claim_queue_job(job_id, owner_id)
+
         session_uri = (
             "https://upload.youtube.test/session/retry-exhaustion"
         )
@@ -116,7 +119,8 @@ def run_test():
                 uploader.upload(
                     job_id=job_id,
                     video_file=TEST_VIDEO,
-                    title="Retry Exhaustion Test"
+                    title="Retry Exhaustion Test",
+                    owner_id=owner_id
                 )
 
             except RuntimeError as error:
