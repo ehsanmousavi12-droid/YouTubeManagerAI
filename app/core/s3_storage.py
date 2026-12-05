@@ -80,7 +80,10 @@ class S3CompatibleStorageClient:
                 region_name=config.region,
                 aws_access_key_id=config.access_key,
                 aws_secret_access_key=config.secret_key,
-                config=Config(signature_version="s3v4"),
+                config=Config(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "path"},
+                ),
             )
         except Exception as error:
             raise StorageOperationError(
