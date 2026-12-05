@@ -115,7 +115,7 @@ class S3StorageTests(unittest.TestCase):
     def test_unsafe_object_keys_rejected(self):
         for key in ("", "../escape", "a//b", "a/../b"):
             with self.assertRaises(StorageConfigurationError):
-                self.storage.upload_file.__self__._object_key(key)
+                self.storage._object_key(key)
 
     def test_configuration_requires_https_and_credentials(self):
         with self.assertRaises(StorageConfigurationError):
