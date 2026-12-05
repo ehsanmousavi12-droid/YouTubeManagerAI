@@ -1,4 +1,3 @@
-
 from app.core.upload_service import UploadService
 from app.database.database import Database
 
@@ -13,6 +12,7 @@ class FakeUploader:
             "id": "TEST_CHANNEL_ID",
             "name": "Test Channel"
         }
+
 
 class FakeResumableUploader:
 
@@ -70,6 +70,7 @@ def test_success(database):
     assert record["status"] == "completed"
     assert record["progress"] == 100
     assert record["video_id"] == "TEST_VIDEO_ID"
+    assert record["channel_id"] == "TEST_CHANNEL_ID"
     assert progress_updates == [25, 75]
 
     print("PASS: Successful upload recorded correctly")
@@ -93,7 +94,6 @@ def test_failure(database):
         )
 
     except RuntimeError as error:
-
         print("Expected error:", error)
 
     else:
@@ -114,6 +114,51 @@ def test_failure(database):
     print("DATABASE ERROR:", record["error"])
 
 
+def test_prequeued_history_gets_channel_id(database):
+
+    print("\nTEST 3: Pre-queued history receives channel ID")
+
+    created = database.create_queue_job_with_history(
+        video_file="queued_video.mp4",
+        title="Queue UI Channel Test",
+        privacy="private"
+    )
+    job_id = created["job_id"]
+    upload_id = created["upload_id"]
+    owner_id = "queue-ui-test-owner"
+
+    assert database.get_upload(upload_id)["channel_id"] is None
+    assert database.claim_queue_job(job_id, owner_id)
+
+    service = UploadService(
+        uploader=FakeUploader(),
+        database=database,
+        resumable_uploader=FakeResumableUploader()
+    )
+
+    result = service.upload(
+        video_file="queued_video.mp4",
+        title="Queue UI Channel Test",
+        privacy="private",
+        job_id=job_id,
+        owner_id=owner_id
+    )
+
+    record = database.get_upload(upload_id)
+
+    assert result["video_id"] == "TEST_VIDEO_ID"
+    assert record["channel_id"] == "TEST_CHANNEL_ID"
+    assert record["status"] == "completed"
+
+    database.complete_queue_job(
+        job_id=job_id,
+        owner_id=owner_id,
+        result=result
+    )
+
+    print("PASS: Queue-created history receives the authorized channel ID")
+
+
 def main():
 
     database = Database(
@@ -122,6 +167,7 @@ def main():
 
     test_success(database)
     test_failure(database)
+    test_prequeued_history_gets_channel_id(database)
 
     print("\nALL UPLOAD SERVICE TESTS PASSED")
 
