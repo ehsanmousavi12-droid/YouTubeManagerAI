@@ -66,13 +66,15 @@ def run_test():
         store.save_session(
             job_id=job_id,
             session_uri=SESSION_URI,
-            file_path=TEST_VIDEO
+            file_path=TEST_VIDEO,
+            owner_id=owner_id
         )
 
         # Simulate YouTube having accepted some bytes.
         store.update_progress(
             job_id=job_id,
-            uploaded_bytes=12
+            uploaded_bytes=12,
+            owner_id=owner_id
         )
 
         print("PASS: Resumable session and progress saved.")
