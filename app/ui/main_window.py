@@ -887,6 +887,8 @@ class YouTubeManagerWindow(QMainWindow):
         due_button = QPushButton("Process Due Schedules")
         due_button.setObjectName("PrimaryButton")
         due_button.clicked.connect(self.process_due_scheduled_jobs)
+        cancel_schedule_button = QPushButton("Cancel Selected Schedule")
+        cancel_schedule_button.clicked.connect(self.cancel_selected_schedule)
         schedule_refresh = QPushButton("Refresh Schedules")
         schedule_refresh.clicked.connect(self.refresh_schedules)
         schedule_header.addWidget(schedule_title)
@@ -894,6 +896,7 @@ class YouTubeManagerWindow(QMainWindow):
         schedule_header.addWidget(upload_now_button)
         schedule_header.addWidget(schedule_button)
         schedule_header.addWidget(due_button)
+        schedule_header.addWidget(cancel_schedule_button)
         schedule_header.addWidget(schedule_refresh)
         layout.addLayout(schedule_header)
 
@@ -1070,6 +1073,38 @@ class YouTubeManagerWindow(QMainWindow):
                     self.schedule_table.setItem(row_index, column_index, item)
         except Exception as error:
             print(f"Could not refresh scheduled publications: {error}")
+
+    def cancel_selected_schedule(self):
+        selected_rows = self.schedule_table.selectionModel().selectedRows()
+        if not selected_rows:
+            QMessageBox.warning(
+                self,
+                "Select a schedule",
+                "Select a pending schedule to cancel.",
+            )
+            return
+        row = selected_rows[0].row()
+        schedule_id_item = self.schedule_table.item(row, 0)
+        status_item = self.schedule_table.item(row, 4)
+        if schedule_id_item is None or status_item is None:
+            return
+        if status_item.text() != "pending":
+            QMessageBox.warning(
+                self,
+                "Schedule is not pending",
+                "Only pending schedules can be cancelled.",
+            )
+            return
+        repository = ScheduledPublicationRepository(self.database.db_path)
+        try:
+            repository.set_status(int(schedule_id_item.text()), "cancelled")
+            self.refresh_schedules()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could not cancel schedule",
+                str(error),
+            )
 
     def schedule_selected_job(self):
         selected_rows = self.queue_table.selectionModel().selectedRows()
