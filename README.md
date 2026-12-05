@@ -63,7 +63,7 @@ Local JSON import/export and private-repository GitHub import/export are impleme
 
 ## Important limitations
 
-- Scheduled publication records are persisted, but a due-job dispatcher and end-to-end scheduled upload execution are not yet integrated.
+- The Queue UI supports manual scheduling, randomized hour windows, and processing due scheduled jobs while the application is open. Background dispatch while the application is closed is not implemented.
 - Storage providers are registry/planning entries; cloud storage connectors and credential flows are not yet implemented.
 - Cloud AI consent enforcement is a foundation only; no cloud AI feature currently consumes it.
 - Channel profile management is not yet fully integrated into multi-account OAuth selection in the UI.
