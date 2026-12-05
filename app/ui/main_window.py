@@ -799,6 +799,7 @@ class YouTubeManagerWindow(QMainWindow):
 
     def handle_intake_media_for_upload(
         self, media_path: str, suggested_title: str, youtube_channel_id: str,
+        category_key: str,
     ):
         self.selected_video_file = media_path
         self.file_path_label.setText(media_path)
@@ -809,7 +810,11 @@ class YouTubeManagerWindow(QMainWindow):
 
         # Use a broad YouTube category default, while leaving title, description,
         # tags, privacy, and the monetization-review workflow under user control.
-        category_id = "17" if "soccer" in suggested_title.lower() else "24"
+        category_id = {
+            "soccer": "17",
+            "gym_motivation": "17",
+            "breaking_news": "25",
+        }.get(category_key, "24")
         category_index = self.category_combo.findData(category_id)
         if category_index >= 0:
             self.category_combo.setCurrentIndex(category_index)
