@@ -33,7 +33,7 @@ class DesktopUiSmokeTests(unittest.TestCase):
 
     def test_main_window_builds_all_primary_pages(self):
         window = YouTubeManagerWindow()
-        self.assertEqual(window.pages.count(), 6)
+        self.assertEqual(window.pages.count(), 7)
         self.assertEqual(window.windowTitle(), "YouTube Manager AI")
         self.assertIsNotNone(window.database)
         self.assertIsNotNone(window.queue_table)
