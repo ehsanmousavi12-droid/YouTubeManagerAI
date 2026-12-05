@@ -6,7 +6,8 @@ Windows desktop application for managing YouTube upload workflows, queue state, 
 
 - PySide6 desktop interface with dashboard, upload, history, and settings views.
 - SQLite-backed upload history and persistent queue with worker leases and resumable upload session recovery.
-- Multi-channel OAuth profiles with separate per-channel token files and channel selection on each queued upload.
+- Multi-channel OAuth profiles with separate per-channel token files, upload-time channel selection, and independent local workspace/category/storage settings for each channel.
+- Central queue and upload-history lists linked by YouTube channel IDs, with category snapshots retained on each record.
 - Media preflight: reject sources below 480p, accept 480p–1440p, and calculate aspect-ratio-preserving downscales for larger sources.
 - Duplicate-upload checks against completed local upload history.
 - Channel profile registry, scheduling helpers, and a persistent scheduled-publication repository.
@@ -79,9 +80,9 @@ Local JSON import/export and private-repository GitHub import/export are impleme
 ## Important limitations
 
 - The Queue UI supports manual scheduling, randomized hour windows, and processing due scheduled jobs while the application is open. Background dispatch while the application is closed is not implemented.
-- S3-compatible storage adapter and Settings UI are implemented for Oracle, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2. Real provider credentials/endpoints still need account-specific connection tests. MEGA remains planned; Telegram remains experimental temporary transfer only.
+- S3-compatible storage and credential handling are implemented for Oracle, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2. Per-channel storage settings and connection tests are available; automatic media synchronization from each channel workspace to its cloud bucket is not implemented yet. Global database backup upload is a separate manual operation. MEGA remains planned; Telegram remains experimental temporary transfer only.
 - Cloud AI consent enforcement is a foundation only; no cloud AI feature currently consumes it.
-- Channel profile management is not yet fully integrated into multi-account OAuth selection in the UI.
+- Channel selection is available for individual uploads and queue records. Each channel's category and workspace path are configurable, but channel-specific media-library automation is still part of the development roadmap.
 - Full end-to-end testing against the user's Windows machine, installed FFmpeg build, Google OAuth environment, and actual YouTube channels is still required before release.
 - Monetization-risk results are heuristic and cannot guarantee eligibility or approval.
 
