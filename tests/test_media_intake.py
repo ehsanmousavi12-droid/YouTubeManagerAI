@@ -83,6 +83,44 @@ class MediaIntakeTests(unittest.TestCase):
         self.assertEqual(Path(item.media_path).parent.name, "incoming")
         self.assertEqual(len(item.sha256), 64)
 
+    def test_different_sources_with_same_content_are_flagged_as_duplicate(self):
+        first_source = self.root / "first.mp4"
+        second_source = self.root / "second.mp4"
+        first_source.write_bytes(b"identical video payload")
+        second_source.write_bytes(b"identical video payload")
+        first = self.service.intake_local_file(
+            first_source, profile_id=self.channel.profile.profile_id,
+            source_reference="manual-import:first",
+        )
+        second = self.service.intake_local_file(
+            second_source, profile_id=self.channel.profile.profile_id,
+            source_reference="manual-import:second",
+        )
+        self.assertEqual(first.status, "received")
+        self.assertEqual(second.status, "duplicate")
+        self.assertEqual(second.duplicate_of_intake_id, first.intake_id)
+        self.assertIsNone(second.media_path)
+
+    def test_same_content_downloaded_from_different_urls_is_flagged(self):
+        first = self.service.register_instagram_url(
+            "https://instagram.com/reel/FIRST123/",
+            profile_id=self.channel.profile.profile_id,
+        )
+        second = self.service.register_instagram_url(
+            "https://instagram.com/reel/SECOND123/",
+            profile_id=self.channel.profile.profile_id,
+        )
+        first_file = self.root / "first-download.mp4"
+        second_file = self.root / "second-download.mp4"
+        first_file.write_bytes(b"same downloaded video")
+        second_file.write_bytes(b"same downloaded video")
+        received = self.service.mark_downloaded(first.intake_id, first_file)
+        duplicate = self.service.mark_downloaded(second.intake_id, second_file)
+        self.assertEqual(received.status, "received")
+        self.assertEqual(duplicate.status, "duplicate")
+        self.assertEqual(duplicate.duplicate_of_intake_id, first.intake_id)
+        self.assertIsNone(duplicate.media_path)
+
     def test_local_intake_same_hash_is_idempotent(self):
         source = self.root / "clip.mp4"
         source.write_bytes(b"same bytes")
