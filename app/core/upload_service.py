@@ -94,9 +94,13 @@ class UploadService:
         signature = hashlib.sha256(
             f"{source}|{source_stat.st_size}|{source_stat.st_mtime_ns}".encode("utf-8")
         ).hexdigest()
-        from app.core.app_paths import get_data_directory
-        output_directory = get_data_directory() / "processed"
-        output_directory.mkdir(parents=True, exist_ok=True)
+        output_directory = source.parent / ".youtube_manager_ai" / "processed"
+        try:
+            output_directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            from app.core.app_paths import get_data_directory
+            output_directory = get_data_directory() / "processed"
+            output_directory.mkdir(parents=True, exist_ok=True)
         output_path = output_directory / f"{signature}_1440p.mp4"
 
         if self.media_processor is None:
