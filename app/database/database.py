@@ -106,7 +106,14 @@ class Database:
                 "file_signature": "TEXT",
                 "source_video_file": "TEXT",
                 "channel_id": "TEXT",
-                "category_key": "TEXT NOT NULL DEFAULT 'uncategorized'"
+                "category_key": "TEXT NOT NULL DEFAULT 'uncategorized'",
+                "monetization_risk_level": "TEXT NOT NULL DEFAULT 'unknown'",
+                "monetization_risk_report": "TEXT NOT NULL DEFAULT '{}'",
+                "monetization_inputs": "TEXT NOT NULL DEFAULT '{}'",
+                "monetization_review_status": "TEXT NOT NULL DEFAULT 'pending'",
+                "monetization_reviewed_at": "TEXT",
+                "monetization_approved_at": "TEXT",
+                "monetization_review_notes": "TEXT"
             }
 
             for column, definition in migrations.items():
@@ -444,6 +451,12 @@ class Database:
                 json.loads(job["result"])
                 if job["result"] else None
             )
+            job["monetization_risk_report"] = json.loads(
+                job.get("monetization_risk_report") or "{}"
+            )
+            job["monetization_inputs"] = json.loads(
+                job.get("monetization_inputs") or "{}"
+            )
 
             return job
 
@@ -465,9 +478,75 @@ class Database:
                     json.loads(job["result"])
                     if job["result"] else None
                 )
+                job["monetization_risk_report"] = json.loads(
+                    job.get("monetization_risk_report") or "{}"
+                )
+                job["monetization_inputs"] = json.loads(
+                    job.get("monetization_inputs") or "{}"
+                )
                 jobs.append(job)
 
             return jobs
+
+    def save_monetization_review(
+        self,
+        job_id,
+        risk_level,
+        report,
+        inputs,
+        review_status,
+        notes="",
+    ):
+        """Persist a reviewed risk assessment and its explicit approval decision."""
+        valid_levels = {"low", "medium", "high", "unknown"}
+        valid_statuses = {"cleared", "approved", "rejected"}
+        if risk_level not in valid_levels:
+            raise ValueError("Invalid monetization risk level.")
+        if review_status not in valid_statuses:
+            raise ValueError("Invalid monetization review status.")
+        if not isinstance(report, dict) or not isinstance(inputs, dict):
+            raise ValueError("Monetization report and inputs must be objects.")
+        if risk_level in {"high", "unknown"} and review_status == "cleared":
+            raise ValueError(
+                "High and unknown monetization risk requires explicit approval."
+            )
+        if risk_level in {"low", "medium"} and review_status == "approved":
+            raise ValueError(
+                "Only high or unknown risk assessments use the approval override."
+            )
+
+        now = datetime.now(timezone.utc).isoformat()
+        approved_at = now if review_status == "approved" else None
+        with self.connect() as db:
+            cursor = db.execute("""
+                UPDATE queue_jobs
+                SET monetization_risk_level = ?,
+                    monetization_risk_report = ?,
+                    monetization_inputs = ?,
+                    monetization_review_status = ?,
+                    monetization_reviewed_at = ?,
+                    monetization_approved_at = ?,
+                    monetization_review_notes = ?,
+                    updated_at = ?
+                WHERE id = ?
+                  AND status = 'queued'
+                  AND owner_id IS NULL
+            """, (
+                risk_level,
+                json.dumps(report, ensure_ascii=False),
+                json.dumps(inputs, ensure_ascii=False),
+                review_status,
+                now,
+                approved_at,
+                str(notes or "").strip() or None,
+                now,
+                int(job_id),
+            ))
+            if cursor.rowcount != 1:
+                raise ValueError(
+                    "Queue job not found, active, or no longer available for review."
+                )
+        return self.get_queue_job(job_id)
 
     def update_queue_job_media_path(self, job_id, owner_id, processed_file):
         """Persist a normalized media path while retaining the original source."""
@@ -705,6 +784,7 @@ class Database:
                     error = NULL,
                     updated_at = ?
                 WHERE id = ?
+                AND monetization_review_status IN ('cleared', 'approved')
                 AND (
                     status = 'queued'
                     OR (
