@@ -45,6 +45,8 @@ from app.core.schedule_planner import SchedulePlanner
 from app.core.scheduled_publication_repository import ScheduledPublicationRepository
 from app.core.persistent_upload_queue import PersistentUploadQueue
 from app.core.github_data_sync import GitHubDataSyncClient
+from app.core.channel_profiles import ChannelProfileRegistry
+from app.core.youtube_channel_manager import YouTubeChannelManager
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -62,6 +64,7 @@ class UploadWorker(QThread):
         category_id,
         privacy,
         tags,
+        channel_id=None,
     ):
         super().__init__()
         self.video_file = video_file
@@ -70,6 +73,7 @@ class UploadWorker(QThread):
         self.category_id = category_id
         self.privacy = privacy
         self.tags = tags
+        self.channel_id = channel_id
 
     def report_progress(self, progress):
         self.progress_changed.emit(float(progress))
@@ -86,6 +90,7 @@ class UploadWorker(QThread):
                 privacy=self.privacy,
                 tags=self.tags,
                 progress_callback=self.report_progress,
+                channel_id=self.channel_id,
             )
 
             self.upload_finished.emit(result)
@@ -148,6 +153,23 @@ class QueueProcessingWorker(QThread):
         self.batch_finished.emit(outcomes)
 
 
+class ChannelAuthorizationWorker(QThread):
+    authorized = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, database_path):
+        super().__init__()
+        self.database_path = database_path
+
+    def run(self):
+        try:
+            manager = YouTubeChannelManager(self.database_path)
+            profile = manager.authorize_new_channel()
+            self.authorized.emit(profile)
+        except Exception as error:
+            self.failed.emit(str(error))
+
+
 class YouTubeManagerWindow(QMainWindow):
 
     def __init__(self):
@@ -160,6 +182,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.upload_history = UploadHistory(self.database)
         self.upload_worker = None
         self.queue_worker = None
+        self.channel_worker = None
         self.selected_video_file = ""
 
         self.setStyleSheet("""
@@ -360,6 +383,7 @@ class YouTubeManagerWindow(QMainWindow):
         """)
 
         self.setup_ui()
+        self.refresh_channel_profiles()
         self.refresh_dashboard()
         self.refresh_history()
         self.refresh_queue()
