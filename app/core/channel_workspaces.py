@@ -25,7 +25,7 @@ CHANNEL_CATEGORY_PRESETS = (
     ("movie_scenes", "Movie Scenes"),
     ("breaking_news", "Breaking News"),
     ("reaction_videos", "Famous YouTuber Reactions"),
-    ("talk_shows", "Talk Show Shorts"),
+    ("talk_shows", "Talk Show Videos"),
 )
 CATEGORY_LABELS = dict(CHANNEL_CATEGORY_PRESETS)
 _VALID_CATEGORY_KEYS = frozenset(CATEGORY_LABELS) | {"uncategorized"}
@@ -165,7 +165,11 @@ class ChannelWorkspaceRegistry:
         workspace_dir: str | Path = "",
     ) -> ChannelWorkspace:
         category = self._validate_category(category_key)
-        directory = str(Path(workspace_dir).expanduser()) if str(workspace_dir).strip() else ""
+        directory = (
+            str(Path(workspace_dir).expanduser())
+            if str(workspace_dir).strip()
+            else ""
+        )
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("""
@@ -175,13 +179,26 @@ class ChannelWorkspaceRegistry:
                 )
                 VALUES (?, ?, ?, ?, ?)
             """, (int(profile_id), category, directory, now, now))
+            if directory:
+                db.execute("""
+                    UPDATE channel_workspaces
+                    SET workspace_dir = ?, updated_at = ?
+                    WHERE profile_id = ?
+                      AND (workspace_dir IS NULL OR workspace_dir = '')
+                """, (directory, now, int(profile_id)))
             row = db.execute("""
                 SELECT * FROM channel_workspaces WHERE profile_id = ?
             """, (int(profile_id),)).fetchone()
             workspace = self._to_workspace(row)
             if workspace is None:
                 raise ValueError("Channel profile not found.")
-            return workspace
+
+        if workspace.workspace_dir:
+            Path(workspace.workspace_dir).expanduser().mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+        return workspace
 
     def get_workspace(self, profile_id: int) -> ChannelWorkspace | None:
         with self._connect() as db:
