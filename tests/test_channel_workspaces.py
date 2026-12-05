@@ -29,7 +29,7 @@ class ChannelWorkspaceRegistryTests(unittest.TestCase):
             {key for key, _label in CHANNEL_CATEGORY_PRESETS},
             {
                 "funny_animals", "memes", "funny_kids", "soccer",
-                "gym_motivation", "stand_up_comedy", "history",
+                "gym_motivation", "stand_up_comedy", "movie_scenes",
                 "breaking_news", "reaction_videos", "talk_shows",
             },
         )
