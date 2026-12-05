@@ -1,0 +1,6 @@
+# Runtime dependencies for YouTube Manager AI
+PySide6>=6.8
+google-api-python-client>=2.150
+google-auth>=2.30
+google-auth-oauthlib>=1.2
+requests>=2.32
