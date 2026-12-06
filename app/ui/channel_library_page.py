@@ -71,6 +71,7 @@ class ChannelLibraryPage(QWidget):
         self.library = ChannelMediaLibrary(
             self.database_path, self.library_root
         )
+        self.library.recover_interrupted_sync_jobs()
         self.sync_worker = None
         self.pending_sync_batches = []
         self._build_ui()
