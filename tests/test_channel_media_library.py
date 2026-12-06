@@ -244,6 +244,25 @@ class ChannelMediaLibraryTests(unittest.TestCase):
                     explicitly_requested=True,
                 )
 
+    def test_sync_job_rejects_mismatched_provider_client(self):
+        from types import SimpleNamespace
+        source = self.make_source()
+        item = self.make_reviewed_item(source)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="cloudflare_r2",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        storage = FakeStorage()
+        storage.config = SimpleNamespace(
+            provider_key="backblaze_b2", bucket="another-bucket"
+        )
+        failed = self.library.process_sync_job(job.job_id, storage)
+        self.assertEqual(failed.status, "failed")
+        self.assertIn("does not match", failed.error)
+        self.assertEqual(storage.uploads, [])
+
     def test_disabled_channel_cannot_enqueue_cloud_sync(self):
         source = self.make_source()
         item = self.make_reviewed_item(source)
