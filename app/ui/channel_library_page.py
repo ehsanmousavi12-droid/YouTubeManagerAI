@@ -306,7 +306,7 @@ class ChannelLibraryPage(QWidget):
             self.refresh_items()
             self.status_label.setText(
                 f"Added local asset #{item.item_id}. It is stored locally and is not cloud-sync eligible "
-                "until it is associated with a current Guardian-cleared/approved upload."
+                "in this build."
             )
         except Exception as error:
             QMessageBox.warning(
