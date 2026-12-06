@@ -131,15 +131,21 @@ class ChannelMediaLibrary:
                 db.execute(
                     "ALTER TABLE cloud_sync_jobs ADD COLUMN multipart_parts TEXT NOT NULL DEFAULT '{}'"
                 )
-            # A process may exit after marking a job uploading. Requeue it:
-            # S3 object keys are deterministic, so retrying the same object is safe.
-            db.execute("""
+
+    def recover_interrupted_sync_jobs(self) -> int:
+        """Requeue jobs left uploading by a previous application process.
+
+        Call once during application startup, never from an active sync worker.
+        """
+        with self._connect() as db:
+            cursor = db.execute("""
                 UPDATE cloud_sync_jobs
                 SET status='queued',
                     error=COALESCE(error, 'Recovered after an interrupted sync attempt.'),
                     updated_at=?
                 WHERE status='uploading'
             """, (self._now(),))
+            return int(cursor.rowcount)
 
     @staticmethod
     def _now() -> str:
@@ -391,6 +397,11 @@ class ChannelMediaLibrary:
                 raise ValueError("Library item not found.")
             if not bool(item["sync_eligible"]):
                 raise PermissionError("This library item has not been approved for cloud sync.")
+            profile = db.execute("""
+                SELECT enabled FROM channel_profiles WHERE profile_id=?
+            """, (int(item["profile_id"]),)).fetchone()
+            if profile is None or not bool(profile["enabled"]):
+                raise PermissionError("Disabled or missing channel profiles cannot sync media.")
             path = Path(item["library_path"])
             if not path.is_file():
                 raise FileNotFoundError(str(path))
