@@ -4,6 +4,8 @@
 **Status:** Requirements baseline for development through the final Windows acceptance test  
 **Policy:** This roadmap is the agreed baseline. Do not expand or change scope during implementation unless a blocker requires clarification. User-requested changes and refinements will be considered after the final acceptance test.
 
+**Implementation status (2026-12-06):** Phase 1 automated implementation and Windows packaging CI passed. Phase 2 is active; final Windows-PC acceptance remains reserved for Phase 7.
+
 ## Product objective
 
 Build a Windows desktop application that manages a multi-channel YouTube content operation with as little routine manual work as practical. The application must keep channel workspaces, intake, media validation, monetization-risk review, cloud storage, scheduling, uploads, and operational reporting organized and auditable.
@@ -43,7 +45,7 @@ The following capabilities are already present in the development branch; preser
 
 ## Implementation phases
 
-### Phase 1 — Automated media intake and routing
+### Phase 1 — Automated media intake and routing — IMPLEMENTED; core CI and Windows packaging passed
 - Implement a controlled intake pipeline for media sources, including Instagram-link intake/download where technically and policy-compliantly supported.
 - Validate source URLs and downloads, record provenance and intake status, and prevent duplicate processing.
 - Route items to the appropriate channel/category workspace using configured rules, with manual override where ambiguous.
@@ -51,7 +53,7 @@ The following capabilities are already present in the development branch; preser
 - Keep source acquisition separate from upload; never bypass review or YouTube policy checks.
 - Add automated tests for routing, failure recovery, duplicate intake, and invalid media.
 
-### Phase 2 — Channel media libraries and cloud synchronization
+### Phase 2 — Channel media libraries and cloud synchronization — IN PROGRESS
 - Establish managed, per-channel media libraries and their local folder structure.
 - Add automatic synchronization of eligible channel media to configured object storage, including retry, resumability where supported, integrity verification, and clear sync status.
 - Support the existing S3-compatible shortlist: Oracle Cloud, Cloudflare R2, Google Cloud Storage interoperability, and Backblaze B2.
