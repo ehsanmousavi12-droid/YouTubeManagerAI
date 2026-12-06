@@ -27,19 +27,71 @@ class FakeS3Client:
         self.deleted = []
         self.paginator = FakePaginator()
         self.fail_download = False
+        self.objects = {}
+        self.multipart_uploads = {}
+        self.fail_part_number = None
+        self.next_upload_id = 1
 
     def head_bucket(self, **kwargs):
         self.bucket = kwargs["Bucket"]
 
     def upload_file(self, *args, **kwargs):
         self.uploads.append((args, kwargs))
-        self.uploaded_metadata = kwargs.get("ExtraArgs", {}).get("Metadata", {})
-        self.uploaded_size = Path(args[0]).stat().st_size
+        metadata = kwargs.get("ExtraArgs", {}).get("Metadata", {})
+        payload = Path(args[0]).read_bytes()
+        self.objects[args[2]] = {"data": payload, "metadata": metadata}
+
+    def put_object(self, **kwargs):
+        self.objects[kwargs["Key"]] = {
+            "data": kwargs["Body"].read(),
+            "metadata": kwargs.get("Metadata", {}),
+        }
+
+    def create_multipart_upload(self, **kwargs):
+        upload_id = f"upload-{self.next_upload_id}"
+        self.next_upload_id += 1
+        self.multipart_uploads[upload_id] = {
+            "key": kwargs["Key"],
+            "metadata": kwargs.get("Metadata", {}),
+            "parts": {},
+        }
+        return {"UploadId": upload_id}
+
+    def list_parts(self, **kwargs):
+        upload = self.multipart_uploads[kwargs["UploadId"]]
+        parts = [
+            {"PartNumber": number, "ETag": value["ETag"], "Size": len(value["Body"])}
+            for number, value in sorted(upload["parts"].items())
+        ]
+        return {"Parts": parts, "IsTruncated": False}
+
+    def upload_part(self, **kwargs):
+        if self.fail_part_number == kwargs["PartNumber"]:
+            raise RuntimeError("simulated interrupted part")
+        upload = self.multipart_uploads[kwargs["UploadId"]]
+        etag = f"etag-{kwargs['PartNumber']}"
+        upload["parts"][kwargs["PartNumber"]] = {
+            "ETag": etag, "Body": kwargs["Body"]
+        }
+        return {"ETag": etag}
+
+    def complete_multipart_upload(self, **kwargs):
+        upload = self.multipart_uploads[kwargs["UploadId"]]
+        payload = b"".join(
+            upload["parts"][part["PartNumber"]]["Body"]
+            for part in kwargs["MultipartUpload"]["Parts"]
+        )
+        self.objects[kwargs["Key"]] = {
+            "data": payload, "metadata": upload["metadata"]
+        }
+        del self.multipart_uploads[kwargs["UploadId"]]
+        return {"ETag": "complete-etag"}
 
     def head_object(self, **kwargs):
+        obj = self.objects[kwargs["Key"]]
         return {
-            "ContentLength": getattr(self, "uploaded_size", 0),
-            "Metadata": getattr(self, "uploaded_metadata", {}),
+            "ContentLength": len(obj["data"]),
+            "Metadata": obj["metadata"],
         }
 
     def download_file(self, bucket, key, destination):
@@ -101,6 +153,60 @@ class S3StorageTests(unittest.TestCase):
             ))
         args, kwargs = self.client.uploads[0]
         self.assertEqual(kwargs["ExtraArgs"]["Metadata"]["sha256"], digest)
+
+    def test_multipart_upload_resumes_from_persisted_part_checkpoint(self):
+        import hashlib
+        part_size = 5 * 1024 * 1024
+        payload = (b"a" * part_size) + (b"b" * part_size) + b"last"
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "large.mp4"
+            source.write_bytes(payload)
+            checkpoints = []
+            self.client.fail_part_number = 2
+
+            def checkpoint(upload_id, parts):
+                checkpoints.append((upload_id, dict(parts)))
+
+            with self.assertRaises(StorageOperationError):
+                self.storage.upload_file_resumable(
+                    source, "channel-a/large.mp4",
+                    checkpoint_callback=checkpoint,
+                    part_size=part_size,
+                )
+            saved_upload_id, saved_parts = checkpoints[-1]
+            self.assertIsNotNone(saved_upload_id)
+            self.assertIn("1", saved_parts)
+            self.client.fail_part_number = None
+            self.storage.upload_file_resumable(
+                source, "channel-a/large.mp4",
+                upload_id=saved_upload_id,
+                completed_parts=saved_parts,
+                checkpoint_callback=checkpoint,
+                part_size=part_size,
+            )
+            digest = hashlib.sha256(payload).hexdigest()
+            self.assertTrue(self.storage.verify_object(
+                "channel-a/large.mp4",
+                expected_sha256=digest,
+                expected_size=len(payload),
+            ))
+            self.assertEqual(
+                self.client.objects["youtube-manager/channel-a/large.mp4"]["data"],
+                payload,
+            )
+
+    def test_small_resumable_upload_uses_single_put_and_verifiable_metadata(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "small.mp4"
+            source.write_bytes(b"small payload")
+            self.storage.upload_file_resumable(
+                source, "small.mp4", part_size=5 * 1024 * 1024
+            )
+            digest = hashlib.sha256(b"small payload").hexdigest()
+            self.assertTrue(self.storage.verify_object(
+                "small.mp4", expected_sha256=digest, expected_size=13
+            ))
 
     def test_remote_object_verification_rejects_wrong_checksum(self):
         with tempfile.TemporaryDirectory() as temp:
