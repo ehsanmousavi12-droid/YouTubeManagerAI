@@ -54,6 +54,7 @@ class DesktopUiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(window.channel_rules_scheduling_checkbox)
         self.assertIsNotNone(window.workspace_auto_sync_checkbox)
         self.assertIsNotNone(window.channel_library_page)
+        self.assertIsNotNone(window.channel_library_page.add_asset_button)
         registry = ChannelProfileRegistry(window.database.db_path)
         registry.register(
             "Smoke Test Channel",
