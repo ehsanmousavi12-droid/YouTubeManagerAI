@@ -289,7 +289,7 @@ class ChannelMediaLibrary:
             workspace_dir=workspace_dir,
         )
         safe_stem = self._safe_component(source.stem)
-        filename = f"{digest[:16]}_{safe_stem}{source.suffix.lower()}"
+        filename = f"{digest}_{safe_stem}{source.suffix.lower()}"
         destination = Path(folders[media_kind]) / filename
         now = self._now()
 
@@ -316,7 +316,11 @@ class ChannelMediaLibrary:
                         temporary.unlink(missing_ok=True)
                 return self._to_item(existing)
 
-            if source != destination and not destination.exists():
+            if source != destination and (
+                not destination.is_file()
+                or self._hash_file(destination) != digest
+            ):
+                destination.parent.mkdir(parents=True, exist_ok=True)
                 temporary = destination.with_name(destination.name + ".part")
                 temporary.unlink(missing_ok=True)
                 try:
