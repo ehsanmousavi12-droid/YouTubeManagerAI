@@ -130,6 +130,9 @@ class ChannelLibraryPage(QWidget):
         self.sync_button = QPushButton("Sync Selected to Cloud")
         self.sync_button.clicked.connect(self.sync_selected)
         actions.addWidget(self.sync_button)
+        self.retry_button = QPushButton("Retry Failed Sync")
+        self.retry_button.clicked.connect(self.retry_failed)
+        actions.addWidget(self.retry_button)
         layout.addLayout(actions)
 
         self.status_label = QLabel(
@@ -333,6 +336,40 @@ class ChannelLibraryPage(QWidget):
         if errors:
             self.status_label.setText("Some items were not queued: " + "; ".join(errors[:3]))
 
+    def retry_failed(self):
+        profile = self._selected_profile()
+        if profile is None:
+            return
+        selected_rows = sorted({
+            index.row() for index in self.items_table.selectionModel().selectedRows()
+        })
+        if not selected_rows:
+            QMessageBox.information(
+                self, "Select library items",
+                "Select the library items whose failed cloud syncs should be retried.",
+            )
+            return
+        selected_ids = set()
+        for row in selected_rows:
+            cell = self.items_table.item(row, 0)
+            if cell is not None:
+                selected_ids.add(int(cell.data(Qt.ItemDataRole.UserRole)))
+        job_ids = []
+        for job in self.library.list_sync_jobs(profile.profile_id):
+            if job.item_id not in selected_ids or job.status != "failed":
+                continue
+            try:
+                self.library.retry_failed_sync(job.job_id)
+                job_ids.append(job.job_id)
+            except Exception:
+                continue
+        if not job_ids:
+            self.status_label.setText(
+                "No failed cloud-sync jobs were found for the selected items."
+            )
+            return
+        self._start_sync(job_ids)
+
     def _start_sync(self, job_ids):
         if self.sync_worker is not None and self.sync_worker.isRunning():
             QMessageBox.information(
@@ -357,6 +394,7 @@ class ChannelLibraryPage(QWidget):
         )
         self.sync_worker.finished_jobs.connect(self._sync_finished)
         self.sync_button.setEnabled(False)
+        self.retry_button.setEnabled(False)
         self.import_button.setEnabled(False)
         self.status_label.setText(
             f"Synchronizing {len(job_ids)} item(s). Files are checksum-verified after upload."
@@ -365,6 +403,7 @@ class ChannelLibraryPage(QWidget):
 
     def _sync_finished(self, outcomes):
         self.sync_button.setEnabled(True)
+        self.retry_button.setEnabled(True)
         self.import_button.setEnabled(True)
         succeeded = sum(1 for item in outcomes if item.get("status") == "synced")
         failed = [item for item in outcomes if item.get("status") not in {"synced"}]
