@@ -14,6 +14,7 @@
   - `incoming`, `approved`, `uploaded`, and `archive`
 - Local library registration computes SHA-256, copies files atomically, verifies the copied bytes, and deduplicates identical content within that channel.
 - A video is eligible for cloud sync only when its current Monetization Guardian review is `cleared` or `approved`, and the reviewed source-file fingerprint still matches. High/unknown risk still requires the explicit approval already enforced by the review workflow.
+- The desktop library can store local thumbnails, subtitles, and project files, but cloud eligibility is currently granted only to reviewed queue videos; other asset types remain local until a reviewed asset-association workflow is added.
 - Automatic sync is off by default. It requires a per-channel opt-in, a supported provider, a bucket, and saved credentials. A user can also explicitly sync selected eligible items once.
 - Secrets are stored through the OS credential store/keyring, never in the SQLite database or source code.
 - Cloud-sync jobs persist their status, attempts, error, object key, multipart upload ID, and completed part checkpoints. Interrupted jobs are requeued on startup; failed jobs can be retried.
