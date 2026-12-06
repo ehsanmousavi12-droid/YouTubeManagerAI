@@ -182,6 +182,7 @@ class S3CompatibleStorageClient:
         if upload_id:
             try:
                 remote_parts = {}
+                parts = {}
                 marker = 0
                 while True:
                     response = self.client.list_parts(
