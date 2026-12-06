@@ -258,7 +258,11 @@ class ChannelLibraryPage(QWidget):
             explicitly_requested=manual,
         )
 
-    def import_reviewed_media(self):
+    def import_reviewed_media(self, profile_id=None):
+        if profile_id is not None:
+            index = self.profile_combo.findData(int(profile_id))
+            if index >= 0:
+                self.profile_combo.setCurrentIndex(index)
         profile = self._selected_profile()
         if profile is None:
             return
