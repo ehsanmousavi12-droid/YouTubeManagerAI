@@ -369,6 +369,7 @@ class ChannelLibraryPage(QWidget):
                 "Select the library items whose failed cloud syncs should be retried.",
             )
             return
+        workspace = self._workspace(profile)
         selected_ids = set()
         for row in selected_rows:
             cell = self.items_table.item(row, 0)
@@ -377,6 +378,11 @@ class ChannelLibraryPage(QWidget):
         job_ids = []
         for job in self.library.list_sync_jobs(profile.profile_id):
             if job.item_id not in selected_ids or job.status != "failed":
+                continue
+            if (
+                job.provider_key != workspace.storage_provider_key
+                or job.bucket != workspace.storage_bucket
+            ):
                 continue
             try:
                 self.library.retry_failed_sync(job.job_id)
