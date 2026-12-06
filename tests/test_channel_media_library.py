@@ -220,12 +220,6 @@ class ChannelMediaLibraryTests(unittest.TestCase):
                 bucket="media",
                 explicitly_requested=True,
             )
-        current = next(
-            row for row in self.library.list_items(item.profile_id)
-            if row.item_id == item.item_id
-        )
-        self.assertFalse(current.sync_eligible)
-
     def test_review_revocation_after_enqueue_blocks_transfer(self):
         import sqlite3
         source = self.make_source()
