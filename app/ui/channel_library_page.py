@@ -268,6 +268,11 @@ class ChannelLibraryPage(QWidget):
         if profile is None:
             return
         workspace = self._workspace(profile)
+        if not profile.enabled and workspace.auto_sync_enabled:
+            self.status_label.setText(
+                "This channel profile is disabled. Automatic cloud sync is blocked."
+            )
+            return
         jobs = self.database.get_all_queue_jobs(limit=5000)
         imported = 0
         queued = []
@@ -312,6 +317,11 @@ class ChannelLibraryPage(QWidget):
             QMessageBox.information(
                 self, "Select library items",
                 "Select one or more Guardian-cleared/approved library items first.",
+            )
+            return
+        if not profile.enabled:
+            self.status_label.setText(
+                "This channel profile is disabled. Cloud sync is blocked."
             )
             return
         workspace = self._workspace(profile)
@@ -382,6 +392,11 @@ class ChannelLibraryPage(QWidget):
             else self._selected_profile()
         )
         if profile is None:
+            return
+        if not profile.enabled:
+            self.status_label.setText(
+                "This channel profile is disabled. Cloud sync is blocked."
+            )
             return
         if self.sync_worker is not None and self.sync_worker.isRunning():
             for queued_profile_id, queued_ids in self.pending_sync_batches:
