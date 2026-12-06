@@ -144,6 +144,19 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         self.assertFalse(item.sync_eligible)
         self.assertEqual(stored.parent.name, "videos")
 
+    def test_existing_orphan_library_file_is_verified_and_repaired(self):
+        source = self.make_source(payload=b"trusted source bytes")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        folders = self.library.ensure_workspace(
+            1, channel_id="UC_test_channel", display_name="Test Channel"
+        )
+        orphan = Path(folders["videos"]) / f"{digest}_clip.mp4"
+        orphan.write_bytes(b"corrupt orphan")
+        item = self.library.add_media(
+            1, source, channel_id="UC_test_channel", display_name="Test Channel"
+        )
+        self.assertEqual(Path(item.library_path).read_bytes(), source.read_bytes())
+
     def test_same_content_is_deduplicated_within_channel(self):
         first_source = self.make_source("first.mp4", b"same content")
         second_source = self.make_source("second.mp4", b"same content")
