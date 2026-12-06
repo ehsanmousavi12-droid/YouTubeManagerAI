@@ -1,5 +1,6 @@
 """Tests for channel media libraries and durable cloud sync."""
 import hashlib
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -221,7 +222,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         import sqlite3
         source = self.make_source()
         item = self.make_reviewed_item(source)
-        with sqlite3.connect(self.database_path) as db:
+        with closing(sqlite3.connect(self.database_path)) as db, db:
             db.execute(
                 "UPDATE queue_jobs SET monetization_review_status='rejected' WHERE id=?",
                 (item.guardian_job_id,),
@@ -243,7 +244,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
             bucket="media",
             explicitly_requested=True,
         )
-        with sqlite3.connect(self.database_path) as db:
+        with closing(sqlite3.connect(self.database_path)) as db, db:
             db.execute(
                 "UPDATE queue_jobs SET monetization_review_status='rejected' WHERE id=?",
                 (item.guardian_job_id,),
@@ -394,7 +395,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         )
         import json
         import sqlite3
-        with sqlite3.connect(self.database_path) as db:
+        with closing(sqlite3.connect(self.database_path)) as db, db:
             db.execute("""
                 UPDATE cloud_sync_jobs
                 SET status='uploading', multipart_upload_id=?,
@@ -414,7 +415,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
             if row.job_id == job.job_id
         )
         self.assertEqual(recovered.status, "queued")
-        with sqlite3.connect(self.database_path) as db:
+        with closing(sqlite3.connect(self.database_path)) as db, db:
             state = db.execute("""
                 SELECT multipart_upload_id, multipart_parts
                 FROM cloud_sync_jobs WHERE job_id=?
