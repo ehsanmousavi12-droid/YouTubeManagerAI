@@ -289,7 +289,13 @@ class S3CompatibleStorageClient:
         expected_sha256: str,
         expected_size: int,
     ) -> bool:
-        object_key = self._object_key(key)
+        supplied_key = (key or "").strip().lstrip("/")
+        prefix = self.config.key_prefix
+        object_key = (
+            supplied_key
+            if prefix and supplied_key.startswith(prefix + "/")
+            else self._object_key(supplied_key)
+        )
         try:
             metadata = self.client.head_object(
                 Bucket=self.config.bucket,
