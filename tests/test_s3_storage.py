@@ -1,4 +1,5 @@
 """Unit tests for the S3-compatible cloud storage adapter."""
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,10 @@ class FakeS3Client:
             "ContentLength": len(obj["data"]),
             "Metadata": obj["metadata"],
         }
+
+    def get_object(self, **kwargs):
+        obj = self.objects[kwargs["Key"]]
+        return {"Body": io.BytesIO(obj["data"])}
 
     def download_file(self, bucket, key, destination):
         self.downloads.append((bucket, key, destination))
@@ -216,6 +221,19 @@ class S3StorageTests(unittest.TestCase):
             with self.assertRaisesRegex(StorageOperationError, "SHA-256"):
                 self.storage.verify_object(
                     key, expected_sha256="0" * 64, expected_size=5
+                )
+
+    def test_remote_object_verification_hashes_downloaded_bytes(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "clip.mp4"
+            source.write_bytes(b"original bytes")
+            digest = hashlib.sha256(b"original bytes").hexdigest()
+            key = self.storage.upload_file(source, "clip.mp4")
+            self.client.objects[key]["data"] = b"corrupted bytes"
+            with self.assertRaisesRegex(StorageOperationError, "content failed SHA-256"):
+                self.storage.verify_object(
+                    key, expected_sha256=digest, expected_size=len(b"original bytes")
                 )
 
     def test_download_file_writes_atomically(self):
