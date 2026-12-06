@@ -1364,6 +1364,24 @@ class YouTubeManagerWindow(QMainWindow):
             self.refresh_queue()
             self.refresh_dashboard()
             status = saved["monetization_review_status"]
+            if status in {"cleared", "approved"}:
+                channel_id = saved.get("channel_id")
+                profile = (
+                    ChannelProfileRegistry(self.database.db_path)
+                    .get_by_channel_id(channel_id)
+                    if channel_id else None
+                )
+                workspace = (
+                    ChannelWorkspaceRegistry(self.database.db_path)
+                    .get_workspace(profile.profile_id)
+                    if profile is not None else None
+                )
+                if workspace is not None and workspace.auto_sync_enabled:
+                    QTimer.singleShot(
+                        0,
+                        lambda profile_id=profile.profile_id:
+                        self.channel_library_page.import_reviewed_media(profile_id),
+                    )
             if show_message:
                 if status == "approved":
                     message = "High/unknown risk was explicitly approved. The job is now eligible for upload."
