@@ -7,6 +7,7 @@ for that workspace or the user explicitly requests a one-off sync.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 import sqlite3
@@ -107,6 +108,8 @@ class ChannelMediaLibrary:
                         CHECK (status IN ('queued', 'uploading', 'synced', 'failed')),
                     attempts INTEGER NOT NULL DEFAULT 0,
                     sha256 TEXT NOT NULL,
+                    multipart_upload_id TEXT,
+                    multipart_parts TEXT NOT NULL DEFAULT '{}',
                     error TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
@@ -119,6 +122,15 @@ class ChannelMediaLibrary:
                 CREATE INDEX IF NOT EXISTS idx_cloud_sync_status
                 ON cloud_sync_jobs(status, updated_at)
             """)
+            sync_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(cloud_sync_jobs)"
+            ).fetchall()}
+            if "multipart_upload_id" not in sync_columns:
+                db.execute("ALTER TABLE cloud_sync_jobs ADD COLUMN multipart_upload_id TEXT")
+            if "multipart_parts" not in sync_columns:
+                db.execute(
+                    "ALTER TABLE cloud_sync_jobs ADD COLUMN multipart_parts TEXT NOT NULL DEFAULT '{}'"
+                )
             # A process may exit after marking a job uploading. Requeue it:
             # S3 object keys are deterministic, so retrying the same object is safe.
             db.execute("""
@@ -462,13 +474,37 @@ class ChannelMediaLibrary:
             expected_hash = str(row["sha256"])
             expected_size = int(row["local_size"])
             object_key = str(row["object_key"])
+            upload_id = row["multipart_upload_id"]
+            completed_parts = json.loads(row["multipart_parts"] or "{}")
+
+        def save_checkpoint(saved_upload_id, saved_parts):
+            with self._connect() as db:
+                db.execute("""
+                    UPDATE cloud_sync_jobs
+                    SET multipart_upload_id=?, multipart_parts=?, updated_at=?
+                    WHERE job_id=?
+                """, (
+                    saved_upload_id,
+                    json.dumps(saved_parts or {}, sort_keys=True),
+                    self._now(),
+                    int(job_id),
+                ))
 
         try:
             if not local_path.is_file():
                 raise FileNotFoundError(str(local_path))
             if local_path.stat().st_size != expected_size or self._hash_file(local_path) != expected_hash:
                 raise IOError("Local library file changed; refusing to sync unverified content.")
-            storage_client.upload_file(local_path, object_key)
+            if hasattr(storage_client, "upload_file_resumable"):
+                storage_client.upload_file_resumable(
+                    local_path,
+                    object_key,
+                    upload_id=upload_id,
+                    completed_parts=completed_parts,
+                    checkpoint_callback=save_checkpoint,
+                )
+            else:
+                storage_client.upload_file(local_path, object_key)
             storage_client.verify_object(
                 object_key,
                 expected_sha256=expected_hash,
@@ -488,7 +524,8 @@ class ChannelMediaLibrary:
         with self._connect() as db:
             db.execute("""
                 UPDATE cloud_sync_jobs
-                SET status='synced', error=NULL, updated_at=? WHERE job_id=?
+                SET status='synced', error=NULL, multipart_upload_id=NULL,
+                    multipart_parts='{}', updated_at=? WHERE job_id=?
             """, (self._now(), int(job_id)))
             synced = db.execute("""
                 SELECT * FROM cloud_sync_jobs WHERE job_id=?
