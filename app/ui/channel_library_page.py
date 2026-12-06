@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import QThread, Signal, Qt
+from PySide6.QtCore import QThread, Signal, Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -72,6 +72,7 @@ class ChannelLibraryPage(QWidget):
             self.database_path, self.library_root
         )
         self.sync_worker = None
+        self.pending_sync_job_ids = []
         self._build_ui()
         self.refresh_profiles()
 
@@ -376,9 +377,12 @@ class ChannelLibraryPage(QWidget):
 
     def _start_sync(self, job_ids):
         if self.sync_worker is not None and self.sync_worker.isRunning():
-            QMessageBox.information(
-                self, "Cloud sync already running",
-                "Wait for the current cloud sync operation to finish.",
+            self.pending_sync_job_ids.extend(
+                job_id for job_id in job_ids
+                if job_id not in self.pending_sync_job_ids
+            )
+            self.status_label.setText(
+                f"Queued {len(job_ids)} additional cloud-sync job(s) behind the active transfer."
             )
             return
         profile = self._selected_profile()
@@ -416,3 +420,7 @@ class ChannelLibraryPage(QWidget):
             f"Cloud sync finished: {succeeded} verified; {len(failed)} failed. "
             + ("; ".join(str(item.get("error")) for item in failed[:3]) if failed else "")
         )
+        if self.pending_sync_job_ids:
+            pending = list(dict.fromkeys(self.pending_sync_job_ids))
+            self.pending_sync_job_ids.clear()
+            QTimer.singleShot(0, lambda job_ids=pending: self._start_sync(job_ids))
