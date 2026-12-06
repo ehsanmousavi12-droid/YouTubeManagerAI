@@ -232,6 +232,10 @@ class ChannelLibraryPage(QWidget):
         service_name = f"YouTubeManagerAI.ChannelStorage.{profile.profile_id}"
         saved = keyring.get_password(service_name, "config")
         config_data = json.loads(saved) if saved else {}
+        if config_data.get("provider_key") != workspace.storage_provider_key:
+            raise ValueError(
+                "Saved cloud credentials do not match the provider assigned to this channel."
+            )
         required = ("endpoint_url", "region", "access_key", "secret_key")
         missing = [key for key in required if not config_data.get(key)]
         if missing:
