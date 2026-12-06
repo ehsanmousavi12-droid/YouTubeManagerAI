@@ -72,7 +72,7 @@ class ChannelLibraryPage(QWidget):
             self.database_path, self.library_root
         )
         self.sync_worker = None
-        self.pending_sync_job_ids = []
+        self.pending_sync_batches = []
         self._build_ui()
         self.refresh_profiles()
 
@@ -375,18 +375,28 @@ class ChannelLibraryPage(QWidget):
             return
         self._start_sync(job_ids)
 
-    def _start_sync(self, job_ids):
+    def _start_sync(self, job_ids, profile_id=None):
+        profile = (
+            self.profiles.get(int(profile_id))
+            if profile_id is not None
+            else self._selected_profile()
+        )
+        if profile is None:
+            return
         if self.sync_worker is not None and self.sync_worker.isRunning():
-            self.pending_sync_job_ids.extend(
-                job_id for job_id in job_ids
-                if job_id not in self.pending_sync_job_ids
-            )
+            for queued_profile_id, queued_ids in self.pending_sync_batches:
+                if queued_profile_id == profile.profile_id:
+                    queued_ids.extend(
+                        job_id for job_id in job_ids if job_id not in queued_ids
+                    )
+                    break
+            else:
+                self.pending_sync_batches.append(
+                    (profile.profile_id, list(dict.fromkeys(job_ids)))
+                )
             self.status_label.setText(
                 f"Queued {len(job_ids)} additional cloud-sync job(s) behind the active transfer."
             )
-            return
-        profile = self._selected_profile()
-        if profile is None:
             return
         workspace = self._workspace(profile)
         try:
@@ -420,7 +430,10 @@ class ChannelLibraryPage(QWidget):
             f"Cloud sync finished: {succeeded} verified; {len(failed)} failed. "
             + ("; ".join(str(item.get("error")) for item in failed[:3]) if failed else "")
         )
-        if self.pending_sync_job_ids:
-            pending = list(dict.fromkeys(self.pending_sync_job_ids))
-            self.pending_sync_job_ids.clear()
-            QTimer.singleShot(0, lambda job_ids=pending: self._start_sync(job_ids))
+        if self.pending_sync_batches:
+            pending_profile_id, pending_ids = self.pending_sync_batches.pop(0)
+            QTimer.singleShot(
+                0,
+                lambda profile_id=pending_profile_id, job_ids=pending_ids:
+                self._start_sync(job_ids, profile_id),
+            )
