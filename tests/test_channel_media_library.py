@@ -244,6 +244,18 @@ class ChannelMediaLibraryTests(unittest.TestCase):
                     explicitly_requested=True,
                 )
 
+    def test_disabled_channel_cannot_enqueue_cloud_sync(self):
+        source = self.make_source()
+        item = self.make_reviewed_item(source)
+        self.profiles.set_enabled(self.profile.profile_id, False)
+        with self.assertRaisesRegex(PermissionError, "Disabled or missing channel"):
+            self.library.enqueue_sync(
+                item.item_id,
+                provider_key="cloudflare_r2",
+                bucket="media",
+                explicitly_requested=True,
+            )
+
     def test_sync_job_uploads_and_marks_verified_success(self):
         source = self.make_source()
         item = self.make_reviewed_item(source)
@@ -322,6 +334,7 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         reopened = ChannelMediaLibrary(
             self.database_path, self.root / "channels"
         )
+        self.assertEqual(reopened.recover_interrupted_sync_jobs(), 1)
         recovered = next(
             row for row in reopened.list_sync_jobs(1)
             if row.job_id == job.job_id
