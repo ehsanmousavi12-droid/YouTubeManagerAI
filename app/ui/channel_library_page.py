@@ -7,6 +7,8 @@ from PySide6.QtCore import QThread, Signal, Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
+    QFileDialog,
+    QInputDialog,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -123,6 +125,10 @@ class ChannelLibraryPage(QWidget):
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.refresh_items)
         actions.addWidget(self.refresh_button)
+
+        self.add_asset_button = QPushButton("Add Local Asset")
+        self.add_asset_button.clicked.connect(self.add_local_asset)
+        actions.addWidget(self.add_asset_button)
 
         self.import_button = QPushButton("Import Guardian-Cleared Queue Media")
         self.import_button.setObjectName("PrimaryButton")
@@ -263,6 +269,49 @@ class ChannelLibraryPage(QWidget):
             auto_sync_enabled=workspace.auto_sync_enabled,
             explicitly_requested=manual,
         )
+
+    def add_local_asset(self):
+        profile = self._selected_profile()
+        if profile is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Add media asset to this channel library",
+            "",
+            "Media and project files (*.*)",
+        )
+        if not path:
+            return
+        kinds = ["videos", "thumbnails", "subtitles", "project_files"]
+        kind, accepted = QInputDialog.getItem(
+            self,
+            "Library asset type",
+            "Choose the destination library folder:",
+            kinds,
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        workspace = self._workspace(profile)
+        try:
+            item = self.library.add_media(
+                profile.profile_id,
+                path,
+                media_kind=kind,
+                workspace_dir=workspace.workspace_dir,
+                channel_id=profile.youtube_channel_id,
+                display_name=profile.display_name,
+            )
+            self.refresh_items()
+            self.status_label.setText(
+                f"Added local asset #{item.item_id}. It is stored locally and is not cloud-sync eligible "
+                "until it is associated with a current Guardian-cleared/approved upload."
+            )
+        except Exception as error:
+            QMessageBox.warning(
+                self, "Could not add library asset", str(error)
+            )
 
     def import_reviewed_media(self, profile_id=None):
         if profile_id is not None:
