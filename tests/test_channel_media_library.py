@@ -253,6 +253,11 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         self.assertEqual(result.status, "failed")
         self.assertIn("no longer cleared or approved", result.error)
         self.assertEqual(storage.uploads, [])
+        refreshed = next(
+            row for row in self.library.list_items(item.profile_id)
+            if row.item_id == item.item_id
+        )
+        self.assertFalse(refreshed.sync_eligible)
 
     def test_cloud_sync_requires_explicit_opt_in_or_manual_request(self):
         source = self.make_source()
