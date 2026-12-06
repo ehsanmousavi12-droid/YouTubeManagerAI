@@ -440,9 +440,6 @@ class ChannelMediaLibrary:
                 raise PermissionError("This library item has not been approved for cloud sync.")
             review_problem = self._guardian_review_problem(db, item)
             if review_problem:
-                db.execute("""
-                    UPDATE channel_library_items SET sync_eligible=0 WHERE item_id=?
-                """, (int(item_id),))
                 raise PermissionError(review_problem)
             profile = db.execute("""
                 SELECT enabled FROM channel_profiles WHERE profile_id=?
