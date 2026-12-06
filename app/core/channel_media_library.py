@@ -465,9 +465,11 @@ class ChannelMediaLibrary:
         now = self._now()
         with self._connect() as db:
             row = db.execute("""
-                SELECT j.*, i.library_path, i.size_bytes AS local_size
+                SELECT j.*, i.library_path, i.size_bytes AS local_size,
+                       p.enabled AS profile_enabled
                 FROM cloud_sync_jobs AS j
                 INNER JOIN channel_library_items AS i ON i.item_id=j.item_id
+                LEFT JOIN channel_profiles AS p ON p.profile_id=j.profile_id
                 WHERE j.job_id=?
             """, (int(job_id),)).fetchone()
             if row is None:
@@ -476,6 +478,18 @@ class ChannelMediaLibrary:
                 return self._to_job(row)
             if row["status"] not in {"queued", "failed"}:
                 raise RuntimeError(f"Cloud sync job is already {row['status']}.")
+            if row["profile_enabled"] is None or not bool(row["profile_enabled"]):
+                db.execute("""
+                    UPDATE cloud_sync_jobs
+                    SET status='failed', error=?, updated_at=? WHERE job_id=?
+                """, (
+                    "Channel profile is disabled or missing; cloud sync was blocked.",
+                    self._now(), int(job_id),
+                ))
+                blocked = db.execute("""
+                    SELECT * FROM cloud_sync_jobs WHERE job_id=?
+                """, (int(job_id),)).fetchone()
+                return self._to_job(blocked)
             db.execute("""
                 UPDATE cloud_sync_jobs
                 SET status='uploading', attempts=attempts+1, error=NULL, updated_at=?
