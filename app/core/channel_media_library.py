@@ -490,6 +490,22 @@ class ChannelMediaLibrary:
                     SELECT * FROM cloud_sync_jobs WHERE job_id=?
                 """, (int(job_id),)).fetchone()
                 return self._to_job(blocked)
+            client_config = getattr(storage_client, "config", None)
+            if client_config is not None and (
+                client_config.provider_key != row["provider_key"]
+                or client_config.bucket != row["bucket"]
+            ):
+                db.execute("""
+                    UPDATE cloud_sync_jobs
+                    SET status='failed', error=?, updated_at=? WHERE job_id=?
+                """, (
+                    "Configured cloud client does not match this job's provider and bucket.",
+                    self._now(), int(job_id),
+                ))
+                blocked = db.execute("""
+                    SELECT * FROM cloud_sync_jobs WHERE job_id=?
+                """, (int(job_id),)).fetchone()
+                return self._to_job(blocked)
             db.execute("""
                 UPDATE cloud_sync_jobs
                 SET status='uploading', attempts=attempts+1, error=NULL, updated_at=?
