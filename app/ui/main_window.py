@@ -2103,9 +2103,10 @@ class YouTubeManagerWindow(QMainWindow):
 
         description = QLabel(
             "Manage each YouTube channel as an independent workspace. "
-            "Assign its content category, local workspace folder, and cloud "
-            "storage destination. Cloud credentials and live connection tests "
-            "will be configured in a later implementation phase."
+            "Assign its content category, local folder, and persistent cloud "
+            "storage destination. Cloud credentials are kept in Windows "
+            "Credential Manager. Automatic cloud sync is opt-in and only "
+            "Guardian-cleared or explicitly approved media is eligible."
         )
         description.setWordWrap(True)
         description.setStyleSheet("color: #999999;")
@@ -2445,6 +2446,15 @@ class YouTubeManagerWindow(QMainWindow):
                 credential_ref = f"channel-storage:{int(profile_id)}"
             else:
                 credential_ref = None
+            if self.workspace_auto_sync_checkbox.isChecked():
+                if not provider_key or not self.workspace_bucket_input.text().strip():
+                    raise ValueError(
+                        "Automatic cloud sync requires a configured provider and bucket."
+                    )
+                if not has_credentials:
+                    raise ValueError(
+                        "Automatic cloud sync requires saved endpoint and credentials."
+                    )
 
             workspace = ChannelWorkspaceRegistry(
                 self.database.db_path
