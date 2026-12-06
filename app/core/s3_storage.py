@@ -300,14 +300,39 @@ class S3CompatibleStorageClient:
                 "Could not verify the uploaded cloud object."
             ) from error
         actual_size = int(metadata.get("ContentLength", -1))
-        actual_hash = str((metadata.get("Metadata") or {}).get("sha256", ""))
+        stored_hash = str((metadata.get("Metadata") or {}).get("sha256", ""))
         if actual_size != int(expected_size):
             raise StorageOperationError(
                 "Cloud object size does not match the local file."
             )
-        if actual_hash.lower() != str(expected_sha256).lower():
+        if stored_hash.lower() != str(expected_sha256).lower():
             raise StorageOperationError(
                 "Cloud object SHA-256 metadata does not match the local file."
+            )
+
+        # Metadata alone is not proof of object contents. Stream the object
+        # back through SHA-256 so silent/corrupt transfers are detected.
+        try:
+            response = self.client.get_object(
+                Bucket=self.config.bucket,
+                Key=object_key,
+            )
+            body = response["Body"]
+            digest = hashlib.sha256()
+            try:
+                for chunk in iter(lambda: body.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            finally:
+                close = getattr(body, "close", None)
+                if close:
+                    close()
+        except Exception as error:
+            raise StorageOperationError(
+                "Could not read back the cloud object for SHA-256 verification."
+            ) from error
+        if digest.hexdigest().lower() != str(expected_sha256).lower():
+            raise StorageOperationError(
+                "Downloaded cloud object content failed SHA-256 verification."
             )
         return True
 
