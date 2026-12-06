@@ -407,7 +407,20 @@ class ChannelMediaLibrary:
                 SELECT * FROM channel_library_items
                 WHERE profile_id=? ORDER BY created_at DESC, item_id DESC
             """, (int(profile_id),)).fetchall()
-            return [self._to_item(row) for row in rows]
+            items = []
+            for row in rows:
+                if bool(row["sync_eligible"]):
+                    problem = self._guardian_review_problem(db, row)
+                    if problem:
+                        db.execute("""
+                            UPDATE channel_library_items SET sync_eligible=0
+                            WHERE item_id=?
+                        """, (int(row["item_id"]),))
+                        row = db.execute("""
+                            SELECT * FROM channel_library_items WHERE item_id=?
+                        """, (int(row["item_id"]),)).fetchone()
+                items.append(self._to_item(row))
+            return items
 
     def enqueue_sync(
         self,
