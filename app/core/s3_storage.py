@@ -134,6 +134,145 @@ class S3CompatibleStorageClient:
             raise StorageOperationError("Cloud upload failed.") from error
         return object_key
 
+    def upload_file_resumable(
+        self,
+        local_path: str | Path,
+        key: str,
+        *,
+        upload_id: str | None = None,
+        completed_parts: dict | None = None,
+        checkpoint_callback=None,
+        part_size: int = 8 * 1024 * 1024,
+    ) -> dict:
+        """Upload with durable S3 multipart checkpoints when the object is large.
+
+        The caller persists upload_id and completed_parts after every part.
+        Providers without multipart support should use upload_file instead.
+        """
+        source = Path(local_path).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(str(source))
+        if part_size < 5 * 1024 * 1024:
+            raise ValueError("S3 multipart parts must be at least 5 MiB.")
+        object_key = self._object_key(key)
+        size = source.stat().st_size
+        digest = hashlib.sha256()
+        with source.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        sha256 = digest.hexdigest()
+        content_type, _ = mimetypes.guess_type(source.name)
+        metadata = {"sha256": sha256}
+
+        if size < part_size:
+            extra = {"Bucket": self.config.bucket, "Key": object_key,
+                     "Body": source.open("rb"), "Metadata": metadata}
+            if content_type:
+                extra["ContentType"] = content_type
+            try:
+                with extra["Body"] as body:
+                    self.client.put_object(**{**extra, "Body": body})
+            except Exception as error:
+                raise StorageOperationError("Cloud upload failed.") from error
+            if checkpoint_callback:
+                checkpoint_callback(None, {})
+            return {"upload_id": None, "completed_parts": {}}
+
+        parts = dict(completed_parts or {})
+        if upload_id:
+            try:
+                remote_parts = {}
+                marker = 0
+                while True:
+                    response = self.client.list_parts(
+                        Bucket=self.config.bucket,
+                        Key=object_key,
+                        UploadId=upload_id,
+                        PartNumberMarker=marker,
+                    )
+                    for part in response.get("Parts", []):
+                        remote_parts[int(part["PartNumber"])] = part
+                    if not response.get("IsTruncated"):
+                        break
+                    marker = int(response.get("NextPartNumberMarker", marker))
+                for number, part in remote_parts.items():
+                    parts[str(number)] = {
+                        "ETag": part["ETag"],
+                        "Size": int(part["Size"]),
+                    }
+            except Exception as error:
+                code = ""
+                response = getattr(error, "response", {})
+                if isinstance(response, dict):
+                    code = str(response.get("Error", {}).get("Code", ""))
+                if code not in {"NoSuchUpload", "NoSuchUploadException", "404", "NotFound"}:
+                    raise StorageOperationError(
+                        "Could not resume the saved multipart upload."
+                    ) from error
+                upload_id = None
+                parts = {}
+
+        if not upload_id:
+            request = {
+                "Bucket": self.config.bucket,
+                "Key": object_key,
+                "Metadata": metadata,
+            }
+            if content_type:
+                request["ContentType"] = content_type
+            try:
+                upload_id = self.client.create_multipart_upload(**request)["UploadId"]
+            except Exception as error:
+                raise StorageOperationError(
+                    "Could not start a resumable cloud upload."
+                ) from error
+            if checkpoint_callback:
+                checkpoint_callback(upload_id, parts)
+
+        part_count = (size + part_size - 1) // part_size
+        try:
+            with source.open("rb") as stream:
+                for part_number in range(1, part_count + 1):
+                    offset = (part_number - 1) * part_size
+                    expected_part_size = min(part_size, size - offset)
+                    saved = parts.get(str(part_number), {})
+                    if int(saved.get("Size", -1)) == expected_part_size and saved.get("ETag"):
+                        continue
+                    stream.seek(offset)
+                    body = stream.read(expected_part_size)
+                    response = self.client.upload_part(
+                        Bucket=self.config.bucket,
+                        Key=object_key,
+                        UploadId=upload_id,
+                        PartNumber=part_number,
+                        Body=body,
+                    )
+                    parts[str(part_number)] = {
+                        "ETag": response["ETag"],
+                        "Size": len(body),
+                    }
+                    if checkpoint_callback:
+                        checkpoint_callback(upload_id, parts)
+
+            ordered_parts = [
+                {"PartNumber": number, "ETag": parts[str(number)]["ETag"]}
+                for number in range(1, part_count + 1)
+            ]
+            self.client.complete_multipart_upload(
+                Bucket=self.config.bucket,
+                Key=object_key,
+                UploadId=upload_id,
+                MultipartUpload={"Parts": ordered_parts},
+            )
+        except Exception as error:
+            raise StorageOperationError(
+                "Multipart cloud upload failed; completed parts were checkpointed for retry."
+            ) from error
+
+        if checkpoint_callback:
+            checkpoint_callback(None, {})
+        return {"upload_id": None, "completed_parts": {}}
+
     def verify_object(
         self,
         key: str,
