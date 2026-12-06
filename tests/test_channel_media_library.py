@@ -27,6 +27,34 @@ class FakeStorage:
         return True
 
 
+class FakeResumableStorage(FakeStorage):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.fail_once = True
+
+    def upload_file_resumable(
+        self, local_path, object_key, *, upload_id=None,
+        completed_parts=None, checkpoint_callback=None,
+    ):
+        self.calls.append((upload_id, dict(completed_parts or {})))
+        if self.fail_once:
+            self.fail_once = False
+            checkpoint_callback(
+                "saved-upload-id",
+                {"1": {"ETag": "part-one", "Size": 5 * 1024 * 1024}},
+            )
+            raise RuntimeError("simulated process interruption")
+        self.assert_resume_state(upload_id, completed_parts)
+        checkpoint_callback(None, {})
+        self.uploads.append((str(local_path), object_key))
+
+    @staticmethod
+    def assert_resume_state(upload_id, completed_parts):
+        if upload_id != "saved-upload-id" or "1" not in completed_parts:
+            raise AssertionError("Persisted multipart checkpoint was not restored.")
+
+
 class ChannelMediaLibraryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -250,6 +278,62 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         success = self.library.process_sync_job(job.job_id, FakeStorage())
         self.assertEqual(success.status, "synced")
         self.assertEqual(success.attempts, 2)
+
+    def test_multipart_checkpoint_survives_failed_attempt_and_retry(self):
+        source = self.make_source()
+        item = self.make_reviewed_item(source)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="cloudflare_r2",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        storage = FakeResumableStorage()
+        failed = self.library.process_sync_job(job.job_id, storage)
+        self.assertEqual(failed.status, "failed")
+        self.library.retry_failed_sync(job.job_id)
+        success = self.library.process_sync_job(job.job_id, storage)
+        self.assertEqual(success.status, "synced")
+        self.assertEqual(storage.calls[1][0], "saved-upload-id")
+        self.assertIn("1", storage.calls[1][1])
+
+    def test_interrupted_uploading_job_is_requeued_on_library_reopen(self):
+        source = self.make_source()
+        item = self.make_reviewed_item(source)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="cloudflare_r2",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        import json
+        import sqlite3
+        with sqlite3.connect(self.database_path) as db:
+            db.execute("""
+                UPDATE cloud_sync_jobs
+                SET status='uploading', multipart_upload_id=?,
+                    multipart_parts=?, error=NULL
+                WHERE job_id=?
+            """, (
+                "restart-upload-id",
+                json.dumps({"1": {"ETag": "saved-part", "Size": 123}}),
+                job.job_id,
+            ))
+        reopened = ChannelMediaLibrary(
+            self.database_path, self.root / "channels"
+        )
+        recovered = next(
+            row for row in reopened.list_sync_jobs(1)
+            if row.job_id == job.job_id
+        )
+        self.assertEqual(recovered.status, "queued")
+        with sqlite3.connect(self.database_path) as db:
+            state = db.execute("""
+                SELECT multipart_upload_id, multipart_parts
+                FROM cloud_sync_jobs WHERE job_id=?
+            """, (job.job_id,)).fetchone()
+        self.assertEqual(state[0], "restart-upload-id")
+        self.assertIn("saved-part", state[1])
 
     def test_sync_rejects_modified_library_file(self):
         source = self.make_source()
