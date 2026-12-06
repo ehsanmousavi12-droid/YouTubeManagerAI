@@ -230,7 +230,7 @@ class S3StorageTests(unittest.TestCase):
             source.write_bytes(b"original bytes")
             digest = hashlib.sha256(b"original bytes").hexdigest()
             key = self.storage.upload_file(source, "clip.mp4")
-            self.client.objects[key]["data"] = b"corrupted bytes"
+            self.client.objects[key]["data"] = b"tampered bytes"
             with self.assertRaisesRegex(StorageOperationError, "content failed SHA-256"):
                 self.storage.verify_object(
                     key, expected_sha256=digest, expected_size=len(b"original bytes")
