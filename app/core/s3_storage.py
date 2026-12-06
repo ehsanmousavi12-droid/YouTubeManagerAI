@@ -156,6 +156,14 @@ class S3CompatibleStorageClient:
             raise ValueError("S3 multipart parts must be at least 5 MiB.")
         object_key = self._object_key(key)
         size = source.stat().st_size
+        if size >= part_size:
+            minimum_for_part_limit = (size + 9999) // 10000
+            mib = 1024 * 1024
+            part_size = max(part_size, ((minimum_for_part_limit + mib - 1) // mib) * mib)
+            if part_size > 5 * 1024 * 1024 * 1024:
+                raise StorageConfigurationError(
+                    "File is too large for the configured S3 multipart upload limits."
+                )
         digest = hashlib.sha256()
         with source.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
