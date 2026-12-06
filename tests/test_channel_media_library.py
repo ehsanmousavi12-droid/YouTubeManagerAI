@@ -204,6 +204,49 @@ class ChannelMediaLibraryTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "changed after monetization review"):
             self.library.import_reviewed_queue_job(job_id)
 
+    def test_review_revocation_blocks_sync_enqueue(self):
+        import sqlite3
+        source = self.make_source()
+        item = self.make_reviewed_item(source)
+        with sqlite3.connect(self.database_path) as db:
+            db.execute(
+                "UPDATE queue_jobs SET monetization_review_status='rejected' WHERE id=?",
+                (item.guardian_job_id,),
+            )
+        with self.assertRaisesRegex(PermissionError, "no longer cleared or approved"):
+            self.library.enqueue_sync(
+                item.item_id,
+                provider_key="cloudflare_r2",
+                bucket="media",
+                explicitly_requested=True,
+            )
+        current = next(
+            row for row in self.library.list_items(item.profile_id)
+            if row.item_id == item.item_id
+        )
+        self.assertFalse(current.sync_eligible)
+
+    def test_review_revocation_after_enqueue_blocks_transfer(self):
+        import sqlite3
+        source = self.make_source()
+        item = self.make_reviewed_item(source)
+        job = self.library.enqueue_sync(
+            item.item_id,
+            provider_key="cloudflare_r2",
+            bucket="media",
+            explicitly_requested=True,
+        )
+        with sqlite3.connect(self.database_path) as db:
+            db.execute(
+                "UPDATE queue_jobs SET monetization_review_status='rejected' WHERE id=?",
+                (item.guardian_job_id,),
+            )
+        storage = FakeStorage()
+        result = self.library.process_sync_job(job.job_id, storage)
+        self.assertEqual(result.status, "failed")
+        self.assertIn("no longer cleared or approved", result.error)
+        self.assertEqual(storage.uploads, [])
+
     def test_cloud_sync_requires_explicit_opt_in_or_manual_request(self):
         source = self.make_source()
         item = self.make_reviewed_item(source)
