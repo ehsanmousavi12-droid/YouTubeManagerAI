@@ -31,6 +31,8 @@ class ChannelLibraryItem:
     sha256: str
     size_bytes: int
     sync_eligible: bool
+    guardian_job_id: int | None
+    guardian_review_signature: str | None
     created_at: str
 
 
@@ -88,10 +90,19 @@ class ChannelMediaLibrary:
                     size_bytes INTEGER NOT NULL,
                     sync_eligible INTEGER NOT NULL DEFAULT 0
                         CHECK (sync_eligible IN (0, 1)),
+                    guardian_job_id INTEGER,
+                    guardian_review_signature TEXT,
                     created_at TEXT NOT NULL,
                     UNIQUE(profile_id, media_kind, sha256)
                 )
             """)
+            library_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(channel_library_items)"
+            ).fetchall()}
+            if "guardian_job_id" not in library_columns:
+                db.execute("ALTER TABLE channel_library_items ADD COLUMN guardian_job_id INTEGER")
+            if "guardian_review_signature" not in library_columns:
+                db.execute("ALTER TABLE channel_library_items ADD COLUMN guardian_review_signature TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_channel_library_profile
                 ON channel_library_items(profile_id, created_at)
@@ -160,6 +171,12 @@ class ChannelMediaLibrary:
         return digest.hexdigest()
 
     @staticmethod
+    def _monetization_signature(path: Path) -> str:
+        stat = path.stat()
+        value = f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}"
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
     def _safe_component(value: str) -> str:
         cleaned = _SAFE_NAME.sub("_", str(value or "").strip()).strip("._-")
         return cleaned[:80] or "channel"
@@ -175,6 +192,8 @@ class ChannelMediaLibrary:
             sha256=str(row["sha256"]),
             size_bytes=int(row["size_bytes"]),
             sync_eligible=bool(row["sync_eligible"]),
+            guardian_job_id=(int(row["guardian_job_id"]) if row["guardian_job_id"] is not None else None),
+            guardian_review_signature=row["guardian_review_signature"],
             created_at=str(row["created_at"]),
         )
 
@@ -290,11 +309,12 @@ class ChannelMediaLibrary:
             cursor = db.execute("""
                 INSERT INTO channel_library_items (
                     profile_id, media_kind, original_path, library_path,
-                    sha256, size_bytes, sync_eligible, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    sha256, size_bytes, sync_eligible, guardian_job_id,
+                    guardian_review_signature, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)
             """, (
                 int(profile_id), media_kind, str(source), str(destination),
-                digest, size, 0, now,
+                digest, size, now,
             ))
             row = db.execute("""
                 SELECT * FROM channel_library_items WHERE item_id=?
@@ -329,11 +349,7 @@ class ChannelMediaLibrary:
         source = Path(source_value).expanduser().resolve()
         if not source.is_file():
             raise FileNotFoundError(str(source))
-        stat = source.stat()
-        signature_input = f"{source}|{stat.st_size}|{stat.st_mtime_ns}"
-        current_signature = hashlib.sha256(
-            signature_input.encode("utf-8")
-        ).hexdigest()
+        current_signature = self._monetization_signature(source)
         if current_signature != row["monetization_review_file_signature"]:
             raise PermissionError(
                 "The source file changed after monetization review; review it again before cloud sync."
@@ -348,9 +364,13 @@ class ChannelMediaLibrary:
         )
         with self._connect() as db:
             db.execute("""
-                UPDATE channel_library_items SET sync_eligible=1
+                UPDATE channel_library_items
+                SET sync_eligible=1, original_path=?,
+                    guardian_job_id=?, guardian_review_signature=?
                 WHERE item_id=?
-            """, (item.item_id,))
+            """, (
+                str(source), int(job_id), current_signature, item.item_id,
+            ))
             approved = db.execute("""
                 SELECT * FROM channel_library_items WHERE item_id=?
             """, (item.item_id,)).fetchone()
