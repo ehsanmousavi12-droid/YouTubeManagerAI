@@ -33,7 +33,7 @@ class DesktopUiSmokeTests(unittest.TestCase):
 
     def test_main_window_builds_all_primary_pages(self):
         window = YouTubeManagerWindow()
-        self.assertEqual(window.pages.count(), 7)
+        self.assertEqual(window.pages.count(), 8)
         self.assertEqual(window.windowTitle(), "YouTube Manager AI")
         self.assertIsNotNone(window.database)
         self.assertIsNotNone(window.queue_table)
@@ -52,6 +52,8 @@ class DesktopUiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(window.channel_rules_monetization_checkbox)
         self.assertIsNotNone(window.channel_rules_subtitles_checkbox)
         self.assertIsNotNone(window.channel_rules_scheduling_checkbox)
+        self.assertIsNotNone(window.workspace_auto_sync_checkbox)
+        self.assertIsNotNone(window.channel_library_page)
         registry = ChannelProfileRegistry(window.database.db_path)
         registry.register(
             "Smoke Test Channel",
