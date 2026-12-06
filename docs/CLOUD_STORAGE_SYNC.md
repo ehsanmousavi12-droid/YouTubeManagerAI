@@ -48,7 +48,7 @@
 - Larger files use S3 multipart upload. The app persists the upload ID and each completed part's ETag/size after the part completes. On retry it asks the provider for the authoritative uploaded-part list and uploads only missing parts.
 - Part sizing respects the S3 5 MiB minimum, 5 GiB maximum part size, and 10,000-part ceiling. The current default part size is 8 MiB and grows for very large files to stay within the part-count limit.
 - If a provider has expired or removed an upload ID, the app starts a new multipart upload rather than claiming the old transfer can resume.
-- The final object is checked using a remote HEAD request for exact byte size and the SHA-256 custom metadata written at upload initiation.
+- The final object is checked using a remote HEAD request for exact byte size and expected SHA-256 metadata, then streamed back through SHA-256 and compared with the local fingerprint. This is stronger than trusting metadata alone, but it reads the full object back and therefore adds transfer time and possible provider egress charges.
 - Object keys are channel-scoped and deterministic. Repeating a sync for the same channel item/provider/bucket is idempotent.
 
 ## Live-provider testing still required
