@@ -62,6 +62,7 @@ from app.core.youtube_channel_manager import YouTubeChannelManager
 from app.core.s3_storage import S3CompatibleStorageClient, S3StorageConfig
 from app.ui.monetization_review_dialog import MonetizationReviewDialog
 from app.ui.media_intake_page import MediaIntakePage
+from app.ui.channel_library_page import ChannelLibraryPage
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -565,6 +566,7 @@ class YouTubeManagerWindow(QMainWindow):
         self.settings_button = self.create_nav_button("Settings", 4)
         self.channel_workspaces_button = self.create_nav_button("Channel Workspaces", 5)
         self.media_intake_button = self.create_nav_button("Media Intake", 6)
+        self.channel_library_button = self.create_nav_button("Channel Library", 7)
 
         sidebar_layout.addWidget(self.dashboard_button)
         sidebar_layout.addWidget(self.upload_button)
@@ -573,6 +575,7 @@ class YouTubeManagerWindow(QMainWindow):
         sidebar_layout.addWidget(self.settings_button)
         sidebar_layout.addWidget(self.channel_workspaces_button)
         sidebar_layout.addWidget(self.media_intake_button)
+        sidebar_layout.addWidget(self.channel_library_button)
         sidebar_layout.addStretch()
 
         version_label = QLabel("Version 0.1")
@@ -591,6 +594,8 @@ class YouTubeManagerWindow(QMainWindow):
             self.handle_intake_media_for_upload
         )
         self.pages.addWidget(self.media_intake_page)
+        self.channel_library_page = ChannelLibraryPage(self.database.db_path)
+        self.pages.addWidget(self.channel_library_page)
 
         main_layout.addWidget(sidebar)
         main_layout.addWidget(self.pages)
@@ -2202,6 +2207,12 @@ class YouTubeManagerWindow(QMainWindow):
         )
         form.addRow("Storage prefix", self.workspace_prefix_input)
 
+        self.workspace_auto_sync_checkbox = QCheckBox(
+            "Automatically sync Guardian-cleared/approved library media to cloud"
+        )
+        self.workspace_auto_sync_checkbox.setChecked(False)
+        form.addRow("Cloud synchronization", self.workspace_auto_sync_checkbox)
+
         self.workspace_endpoint_input = QLineEdit()
         self.workspace_endpoint_input.setPlaceholderText(
             "https://object-storage.example.com"
@@ -2358,6 +2369,7 @@ class YouTubeManagerWindow(QMainWindow):
         )
         self.workspace_bucket_input.setText(workspace.storage_bucket or "")
         self.workspace_prefix_input.setText(workspace.storage_prefix)
+        self.workspace_auto_sync_checkbox.setChecked(workspace.auto_sync_enabled)
         self.workspace_credential_ref_input.setText(
             workspace.storage_credential_ref or ""
         )
@@ -2444,6 +2456,7 @@ class YouTubeManagerWindow(QMainWindow):
                 storage_bucket=self.workspace_bucket_input.text(),
                 storage_prefix=self.workspace_prefix_input.text(),
                 storage_credential_ref=credential_ref,
+                auto_sync_enabled=self.workspace_auto_sync_checkbox.isChecked(),
             )
             rules = ChannelRegistry(self.database.db_path).update_rules(
                 int(profile_id),
@@ -2519,6 +2532,8 @@ class YouTubeManagerWindow(QMainWindow):
                 f"{len(profiles)} channel profile(s) connected."
             )
             self.refresh_channel_workspaces()
+            if hasattr(self, "channel_library_page"):
+                self.channel_library_page.refresh_profiles()
         except Exception as error:
             if hasattr(self, "channel_profiles_status"):
                 self.channel_profiles_status.setText(
@@ -3130,6 +3145,16 @@ class YouTubeManagerWindow(QMainWindow):
 
 
     def closeEvent(self, event):
+        library_page = getattr(self, "channel_library_page", None)
+        cloud_worker = getattr(library_page, "sync_worker", None)
+        if cloud_worker is not None and cloud_worker.isRunning():
+            QMessageBox.information(
+                self,
+                "Cloud synchronization in progress",
+                "Wait for the active cloud synchronization to finish before closing the application.",
+            )
+            event.ignore()
+            return
         intake_page = getattr(self, "media_intake_page", None)
         worker = getattr(intake_page, "download_worker", None)
         if worker is not None and worker.isRunning():
