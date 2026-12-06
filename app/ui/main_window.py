@@ -1376,7 +1376,12 @@ class YouTubeManagerWindow(QMainWindow):
                     .get_workspace(profile.profile_id)
                     if profile is not None else None
                 )
-                if workspace is not None and workspace.auto_sync_enabled:
+                if (
+                    profile is not None
+                    and profile.enabled
+                    and workspace is not None
+                    and workspace.auto_sync_enabled
+                ):
                     QTimer.singleShot(
                         0,
                         lambda profile_id=profile.profile_id:
