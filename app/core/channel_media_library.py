@@ -181,6 +181,27 @@ class ChannelMediaLibrary:
         cleaned = _SAFE_NAME.sub("_", str(value or "").strip()).strip("._-")
         return cleaned[:80] or "channel"
 
+    @classmethod
+    def _guardian_review_problem(cls, db, item) -> str | None:
+        job_id = item["guardian_job_id"]
+        review_signature = item["guardian_review_signature"]
+        if job_id is None or not review_signature:
+            return "This media item has no Guardian review provenance."
+        review = db.execute("""
+            SELECT monetization_review_status, monetization_review_file_signature
+            FROM queue_jobs WHERE id=?
+        """, (int(job_id),)).fetchone()
+        if review is None or review["monetization_review_status"] not in {"cleared", "approved"}:
+            return "The associated Monetization Guardian review is no longer cleared or approved."
+        if review["monetization_review_file_signature"] != review_signature:
+            return "The associated Guardian review fingerprint has changed."
+        source = Path(item["original_path"]).expanduser().resolve()
+        if not source.is_file():
+            return "The reviewed source file is no longer available."
+        if cls._monetization_signature(source) != review_signature:
+            return "The reviewed source file changed after Guardian review."
+        return None
+
     @staticmethod
     def _to_item(row: sqlite3.Row) -> ChannelLibraryItem:
         return ChannelLibraryItem(
@@ -417,6 +438,12 @@ class ChannelMediaLibrary:
                 raise ValueError("Library item not found.")
             if not bool(item["sync_eligible"]):
                 raise PermissionError("This library item has not been approved for cloud sync.")
+            review_problem = self._guardian_review_problem(db, item)
+            if review_problem:
+                db.execute("""
+                    UPDATE channel_library_items SET sync_eligible=0 WHERE item_id=?
+                """, (int(item_id),))
+                raise PermissionError(review_problem)
             profile = db.execute("""
                 SELECT enabled FROM channel_profiles WHERE profile_id=?
             """, (int(item["profile_id"]),)).fetchone()
@@ -486,6 +513,8 @@ class ChannelMediaLibrary:
         with self._connect() as db:
             row = db.execute("""
                 SELECT j.*, i.library_path, i.size_bytes AS local_size,
+                       i.original_path, i.sync_eligible,
+                       i.guardian_job_id, i.guardian_review_signature,
                        p.enabled AS profile_enabled
                 FROM cloud_sync_jobs AS j
                 INNER JOIN channel_library_items AS i ON i.item_id=j.item_id
@@ -498,6 +527,19 @@ class ChannelMediaLibrary:
                 return self._to_job(row)
             if row["status"] not in {"queued", "failed"}:
                 raise RuntimeError(f"Cloud sync job is already {row['status']}.")
+            review_problem = self._guardian_review_problem(db, row)
+            if review_problem:
+                db.execute("""
+                    UPDATE channel_library_items SET sync_eligible=0 WHERE item_id=?
+                """, (int(row["item_id"]),))
+                db.execute("""
+                    UPDATE cloud_sync_jobs
+                    SET status='failed', error=?, updated_at=? WHERE job_id=?
+                """, (review_problem, self._now(), int(job_id)))
+                blocked = db.execute("""
+                    SELECT * FROM cloud_sync_jobs WHERE job_id=?
+                """, (int(job_id),)).fetchone()
+                return self._to_job(blocked)
             if row["profile_enabled"] is None or not bool(row["profile_enabled"]):
                 db.execute("""
                     UPDATE cloud_sync_jobs
